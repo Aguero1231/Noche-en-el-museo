@@ -37,11 +37,11 @@ func build() -> void:
 	for z in [8.0, 13.0, 18.0, 23.0, 28.0]:
 		u.box(self, Vector3(0, H - 0.2, z), Vector3(18.6, 0.4, 0.45), u.wood())
 	wall_z(-9.25, 3.5, 30.75, 0.5, TOP, piedra)
-	wall_z(9.25, 3.5, 30.75, 0.5, TOP, piedra, [{"a": 6.2, "b": 7.6, "h": 2.8}])
+	wall_z(9.25, 3.5, 30.75, 0.5, TOP, piedra, [{"a": 5.5, "b": 6.9, "h": 2.8}])
 	wall_x(30.5, -9.5, 9.5, 0.5, TOP, piedra, [{"a": -5.9, "b": -4.15, "h": 2.9}])
 	wall_x(3.75, -9.5, 9.5, 0.5, TOP, piedra, [{"a": -1.2, "b": 1.2, "h": 3.1}])
 	zocalo_z(X0, 1.0, Z0, Z1, [], 1.0)
-	zocalo_z(X1, -1.0, Z0, Z1, [{"a": 6.1, "b": 7.7}], 1.0)
+	zocalo_z(X1, -1.0, Z0, Z1, [{"a": 5.4, "b": 7.0}], 1.0)
 	zocalo_x(Z1, -1.0, X0, X1, [{"a": -5.95, "b": -4.1}], 1.0)
 	zocalo_x(Z0, 1.0, X0, X1, [{"a": -1.3, "b": 1.3}], 1.0)
 	_friso()
@@ -220,7 +220,7 @@ func _vitrina(pos: Vector3, rot_y: float, pieza: String, titulo: String, texto: 
 			u.cyl(p, Vector3(0, 0.3, 0), 0.34, 0.34, 0.04, u.mat(Color(0.08, 0.14, 0.5), 0.9), Vector3(0, 0, 90))
 			u.box(p, Vector3(0.025, 0.3, 0), Vector3(0.01, 0.6, 0.07), _oro)
 			u.box(p, Vector3(0.025, 0.3, 0), Vector3(0.01, 0.07, 0.5), _oro)
-	nota(v, "Leer placa", titulo, texto, "papel", "", null, Callable(), 3.6, Vector3(0, 1.4, 0))
+	nota(v, "Leer placa", titulo, texto, "papel", "", null, Callable(), 3.6, Vector3(0, 1.4, 0), false)
 
 
 func _trono() -> void:
@@ -280,6 +280,7 @@ func _tomo_fragmento2() -> void:
 	Sfx.tocar("golpe")
 	estado.mensaje.emit("Algo se mueve entre las sombras de la galería...")
 	estado.despertar.emit("wake_frag2")
+	estado.checkpoint_solicitado.emit("piso2")
 
 
 func _armadura(nombre: String, pos: Vector3, rot_y: float, grupo: String, color: Color) -> Node3D:
@@ -344,7 +345,7 @@ func _puerta_armeria() -> void:
 	var d := crear_puerta("ReJaArmeria", Vector3(-1.2, 0, 3.75), 0.0, 2.4, 3.1, 90.0, hierro, "candado", {
 		"codigo": "1348",
 		"titulo": "REJA DE LA ARMERÍA",
-		"pista": "Cuatro dígitos: el año de fundación de la Orden del Acero, grabado en el escudo del fundador.",
+		"pista": "El código cambia cada turno. Consulta la nota sujeta al escudo del fundador.",
 		"al_abrir": Callable(self, "_abrio_armeria"),
 	})
 	d["it"]["texto"] = "Reja con candado"
@@ -361,8 +362,8 @@ func _puerta_armeria() -> void:
 	u.box(e, Vector3(0, 0, 0.06), Vector3(0.06, 0.66, 0.015), _oro)
 	u.box(e, Vector3(0, 0, 0.06), Vector3(0.66, 0.06, 0.015), _oro)
 	u.text3d(e, "1348", Vector3(0, -0.5, 0.02), 0.0, 36, Color(0.9, 0.75, 0.3), 0.004)
-	var tx := "[b]ESCUDO DEL FUNDADOR[/b]\nOrden del Acero\n\nEn el borde, cincelado: «Fundada en el año de gracia [b]1348[/b]».\n\n[i]Alex: «Cuatro dígitos... ¡el candado de la reja!»[/i]"
-	nota(e, "Leer escudo del fundador", "Escudo del fundador", tx, "papel", "", e, Callable(), 3.6, Vector3(0, 0, 0.5))
+	var tx := "[b]ESCUDO DEL FUNDADOR[/b]\nOrden del Acero\n\nEn el borde, cincelado: «Fundada en el año de gracia [b]1348[/b]».\n\n[i]Nota de seguridad para este turno: código de la reja [b]%s[/b].[/i]" % estado.codigo_actual("ReJaArmeria")
+	nota(e, "Leer escudo del fundador", "Escudo del fundador", tx, "papel", "", e, Callable(), 3.6, Vector3(0, 0, 0.5), false)
 
 
 func _abrio_armeria() -> void:
@@ -373,14 +374,20 @@ func _abrio_armeria() -> void:
 func _puerta_piso3() -> void:
 	var hoja := u.mat(Color(0.2, 0.2, 0.24), 0.5, 0.6)
 	# La hoja abre hacia la galería y queda pegada al muro, fuera del primer tramo.
-	var d := crear_puerta("PuertaPiso3", Vector3(9.25, 0, 6.2), -90.0, 1.4, 2.8, -90.0, hoja, "tarjeta", {
+	var d := crear_puerta("PuertaPiso3", Vector3(9.25, 0, 5.5), -90.0, 1.4, 2.8, -90.0, hoja, "tarjeta", {
 		"item_req": "tarjeta_roja",
 		"msg_falta": "Lector de acceso: se necesita la tarjeta de acceso Nivel 2 (roja).",
 		"al_abrir": Callable(self, "_abrio_piso3"),
 	})
-	lector_tarjeta(d, Vector3(8.96, 1.25, 5.85), -90.0)
+	lector_tarjeta(d, Vector3(8.96, 1.25, 7.13), -90.0)
 	_escalera_piso3()
-	u.text3d(self, "ESCALERA AL PISO 3", Vector3(8.95, 3.15, 6.9), -90.0, 32, Color(0.95, 0.75, 0.3), 0.004)
+	# Marco oscuro y rótulo sobre el acceso, coordinados con la puerta de la torre.
+	var marco_osc := u.mat(Color(0.09, 0.07, 0.06), 0.7)
+	for z_j in [5.42, 6.98]:
+		u.box(self, Vector3(8.96, 1.4, float(z_j)), Vector3(0.2, 2.8, 0.08), marco_osc)
+	u.box(self, Vector3(8.96, 2.84, 6.2), Vector3(0.2, 0.08, 1.64), _oro)
+	u.box(self, Vector3(8.97, 3.3, 6.2), Vector3(0.05, 0.36, 2.0), _oro)
+	u.text3d(self, "PISO 3 - PALEONTOLOGIA", Vector3(8.94, 3.3, 6.2), -90.0, 32, Color(0.10, 0.06, 0.02), 0.0033)
 
 
 func _escalera_piso3() -> void:
@@ -397,6 +404,9 @@ func _escalera_piso3() -> void:
 	u.box(self, Vector3(18.35, 6.2, 7.75), Vector3(0.3, 12.4, 6.2), piedra, true, Vector3.ZERO, "MuroEsteTorre")
 	# Cierra solo el costado sur. El vano superior queda completamente libre hacia el piso 3.
 	u.box(self, Vector3(9.55, 7.15, 6.22), Vector3(0.1, 2.7, 3.15), piedra, true, Vector3.ZERO, "MuroOesteAltoSur")
+	# Cierra el hueco junto al segundo tramo y completa el dintel superior del acceso.
+	u.box(self, Vector3(9.55, 7.28, 9.33), Vector3(0.1, 3.4, 3.06), piedra, true, Vector3.ZERO, "MuroOesteMedioNorte")
+	u.box(self, Vector3(9.55, 12.2, 9.33), Vector3(0.1, 0.4, 3.06), piedra, true, Vector3.ZERO, "DintelSalidaPiso3")
 	# Vigas del techo y un marco de piedra alrededor del tiro.
 	for x_viga in [11.0, 14.0, 17.0]:
 		var x: float = float(x_viga)
@@ -422,9 +432,9 @@ func _escalera_piso3() -> void:
 	# El descanso empieza exactamente al terminar el primer tramo: no forma un escalón alto.
 	u.box(self, Vector3(17.5, ascenso - 0.08, 7.85), Vector3(1.4, 0.16, 5.4), piedra, true, Vector3.ZERO, "DescansoGiroPiso3")
 	_tramo_escalera_piso3(x_vuelta, x_inicio, z_alto, ascenso, ascenso * 2.0, ancho, peldenos, avance, subida, piedra, bronce)
-	# El rellano entra ampliamente al piso 3 y se solapa con el último peldaño;
-	# su cara superior queda 5 mm sobre el suelo para quitar la junta sin crear un borde alto.
-	u.box(self, Vector3(10.3, ascenso * 2.0 - 0.02, z_alto), Vector3(3.4, 0.05, 3.2), piso, true, Vector3.ZERO, "DescansoSuperiorPiso3")
+	# El rellano comienza donde la rampa alcanza la altura del piso 3 para evitar choques con los peldaños.
+	var x_rellano0 := 8.6
+	u.box(self, Vector3((x_rellano0 + x_inicio) * 0.5, ascenso * 2.0 - 0.02, z_alto), Vector3(x_inicio - x_rellano0, 0.05, 3.2), piso, true, Vector3.ZERO, "DescansoSuperiorPiso3")
 	_barandales_escalera_piso3(x_inicio, x_vuelta, z_bajo, 0.0, ascenso, ancho, bronce, 1.0)
 	_barandales_escalera_piso3(x_vuelta, x_inicio, z_alto, ascenso, ascenso * 2.0, ancho, bronce, -1.0)
 	# Valla central densa: cubre el hueco vertical entre ambos tramos sin invadir el giro.
@@ -536,4 +546,4 @@ func _avisos() -> void:
 	tx += "Las armaduras de este piso son [b]ruidosas[/b]: se oyen venir por el pasillo aunque no las veas.\n\n"
 	tx += "Si te persiguen, usa el [b]walkie-talkie[/b]: presiona [b]R[/b] para dejarlo sonando en el suelo. Las armaduras irán hacia el pitido unos segundos y te dará tiempo de cruzar la puerta.\n\n"
 	tx += "No lo uses seguido: la batería del walkie tarda en recuperarse.\n\n[i]— Roberto[/i]"
-	nota(tablero, "Leer aviso de Roberto", "Aviso para el turno de noche", tx, "papel", "", tablero)
+	nota(tablero, "Leer aviso de Roberto", "Aviso para el turno de noche", tx, "papel", "", tablero, Callable(), 3.0, Vector3.ZERO, false)

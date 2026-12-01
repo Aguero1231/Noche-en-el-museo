@@ -11,6 +11,7 @@ const RoomGaleria = preload("res://scripts/environment/room_galeria.gd")
 const RoomArmeria = preload("res://scripts/environment/room_armeria.gd")
 const RoomPaleontologia = preload("res://scripts/environment/room_paleontologia.gd")
 const RoomCripta = preload("res://scripts/environment/room_cripta.gd")
+const RoomSotano = preload("res://scripts/environment/room_sotano.gd")
 const CCTV = preload("res://scripts/environment/cctv_system.gd")
 const GameState = preload("res://scripts/game/game_state.gd")
 const Interactables = preload("res://scripts/game/interactables.gd")
@@ -24,6 +25,7 @@ const ZonaActivacion = preload("res://scripts/game/zona_activacion.gd")
 const ObjetoInteractivo = preload("res://scripts/game/objeto_interactivo.gd")
 const EstatuaEnemiga = preload("res://scripts/enemies/estatua_enemiga.gd")
 const AnubisBoss = preload("res://scripts/enemies/anubis_boss.gd")
+const ALEX_GLB: PackedScene = preload("res://assets/characters/guardia_alex_miedo.glb")
 const GameOver = preload("res://scripts/ui/game_over.gd")
 
 # --- Ajustes de camara (tercera persona). Las velocidades estan en el Inspector del nodo Guardia. ---
@@ -59,6 +61,7 @@ var body_model: Node3D
 var flashlight: SpotLight3D
 var linterna_pos_tercera := Vector3(0.22, 1.3, -0.3)
 var flashlight_model: MeshInstance3D
+var linterna_cinto_partes: Array[GeometryInstance3D] = []
 var walkie_model: MeshInstance3D
 var pierna_izquierda: Node3D
 var pierna_derecha: Node3D
@@ -83,6 +86,7 @@ var galeria: RoomGaleria
 var armeria: RoomArmeria
 var paleontologia: RoomPaleontologia
 var cripta: RoomCripta
+var sotano: RoomSotano
 var hud: GameHud
 var note_viewer: NoteViewer
 var code_lock: CodeLock
@@ -90,6 +94,7 @@ var pause_layer: CanvasLayer
 var pause_backdrop: ColorRect
 var pause_panel: Panel
 var pause_continue_button: Button
+var pause_footer: Label
 var pause_view_button: Button
 var options_panel: Panel
 var controls_panel: Panel
@@ -98,7 +103,15 @@ var mouse_captured := true
 var look_pitch := deg_to_rad(-12.0)   # positivo = mirando hacia arriba
 var cam_dist_now := CAM_DISTANCE
 var stamina := 100.0
+var stamina_max := 100.0
+var _sprint_bloqueado_hasta_soltar := false
+var salud_max := 100.0
+var _estatuas_totales := 0
+var _notas_totales := 0
+var _titulos_notas: Array[String] = []
 var battery := 100.0
+var salud := 100.0
+var _invulnerabilidad_jefe := 0.0
 var flashlight_on := false
 var target: Dictionary = {}
 var _acc_hud := 0.0
@@ -119,6 +132,15 @@ var _anim_t := 0.0
 var _fase_pasos := 0.0
 var _intensidad_movimiento := 0.0
 var _t_pisada := 0.0
+var _checkpoint_restaurado := false
+var _checkpoint_posicion := Vector3.ZERO
+var _checkpoint_rotacion := Vector3.ZERO
+var _checkpoint_salud := 100.0
+var _checkpoint_salud_max := 100.0
+var _checkpoint_stamina := 100.0
+var _checkpoint_bateria := 100.0
+var _checkpoint_enemigos: Dictionary = {}
+var _temporizador_regen_facil := 0.0
 var _turnos_luz: Dictionary = {}
 var _acc_interaccion := 0.0
 var _acc_brazos_occlusion := 0.0
@@ -127,15 +149,33 @@ var _brazo_der_tapado := false
 
 func _ready() -> void:
 	# Todo vive en la escena museum.tscn (ver el Scene Tree): aqui solo se conecta y se arma el mundo.
+	ControllerInput.pause_pressed.connect(_toggle_pause)
+	ControllerInput.pause_back_pressed.connect(_retroceder_menu_mando)
+	ControllerInput.input_device_changed.connect(_on_input_device_changed)
 	estado = $Estado as GameState
+	_restaurar_checkpoint_al_inicio()
 	registry = $RegistroInteractivos as Interactables
 	hud = $HUD as GameHud
 	note_viewer = $VisorDeNotas as NoteViewer
 	code_lock = $Candado as CodeLock
 	game_over_ui = $GameOver as GameOver
-	hud.set_modo_trailer(Settings.trailer_mode)
+	hud.aplicar_opciones_hud()
+	hud.set_salud(salud, salud_max, false)
 
 	_build_world()
+	_aplicar_progreso_checkpoint_a_objetos()
+	for nodo_estatua in get_tree().get_nodes_in_group("enemigos"):
+		var estatua := nodo_estatua as EstatuaEnemiga
+		if estatua and not estatua is AnubisBoss:
+			_estatuas_totales += 1
+	for interactivo in registry.lista:
+		if String(interactivo.get("tipo", "")) == "nota":
+			_notas_totales += 1
+			var nota_datos: Dictionary = interactivo.get("nota", {})
+			var titulo_nota := String(nota_datos.get("titulo", "Documento"))
+			if not _titulos_notas.has(titulo_nota):
+				_titulos_notas.append(titulo_nota)
+	_agregar_mejoras_estamina()
 	_build_player()
 	_build_espejo()
 	_brazos_primera_persona()
@@ -177,6 +217,7 @@ func _build_world() -> void:
 	hall.registry = registry
 	hall.estado = estado
 	hall.build()
+	hall.jefe_iniciado.connect(_convocar_enemigos_jefe)
 
 	# Primer piso: vestibulo y los cuartos que salen de el (nodos de Mundo en museum.tscn)
 	lobby = _preparar_sala($Mundo/Vestibulo) as RoomLobby
@@ -186,39 +227,47 @@ func _build_world() -> void:
 	stairs = _preparar_sala($Mundo/EscaleraDeServicio) as RoomStairs
 	galeria = _preparar_sala($Mundo/GaleriaMedieval) as RoomGaleria
 	armeria = _preparar_sala($Mundo/Armeria) as RoomArmeria
-	# Piso 3: ocupa la misma planta que la Galería, nueve metros arriba.
+	# Piso 3: pabellón de paleontología, nueve metros sobre la Galería.
 	paleontologia = RoomPaleontologia.new()
 	paleontologia.name = "PabellonPaleontologia"
 	paleontologia.position = Vector3(0, 18, 0)
 	$Mundo.add_child(paleontologia)
 	_preparar_sala(paleontologia)
-	var zona_paleontologia := ZonaActivacion.new()
-	zona_paleontologia.name = "ZonaPaleontologia"
-	zona_paleontologia.add_child(CollisionShape3D.new())
-	zona_paleontologia.position = Vector3(0, 19.5, 17.0)
-	zona_paleontologia.id_zona = "paleontologia"
-	zona_paleontologia.mensaje_radio = "ROBERTO (radio): «Alex, la cámara térmica marca algo grande en Paleontología... ¿no dijiste que el fósil estaba inmóvil?»"
-	zona_paleontologia.tamano = Vector3(17.0, 3.0, 25.0)
-	zona_paleontologia.add_to_group("zonas")
-	$Zonas.add_child(zona_paleontologia)
-	# Piso 4: debajo del museo y conectado por la escalera exterior del pabellón.
+	_agregar_zona("paleontologia", Vector3(0, 19.5, 17.0), Vector3(17.0, 3.0, 25.0),
+		"ROBERTO (radio): «Alex, la cámara térmica marca algo grande en Paleontología... ¿no dijiste que el fósil estaba inmóvil?»")
+	# Escalera de emergencia cerrada: conecta el tercer piso, el vestíbulo y el sótano técnico.
+	sotano = RoomSotano.new()
+	sotano.name = "EscaleraEmergenciaYSotano"
+	$Mundo.add_child(sotano)
+	_preparar_sala(sotano)
+	_agregar_zona("escalera_emergencia", Vector3(5.2, 19.5, 32.0), Vector3(4.2, 3.0, 2.0),
+		"ROBERTO (radio): «Escalera de emergencia... son seis tramos, Alex. Fíjate en los números de las paredes: en planta baja sales al vestíbulo, y abajo del todo está el sótano.»")
+	_agregar_zona("sotano", Vector3(3.3, -7.5, 27.4), Vector3(10.0, 3.0, 6.0),
+		"ROBERTO (radio): «...Alex... la señal... [estática] ...ese sótano no aparece en los planos que me dieron. Si ves una valla de la doctora... supongo que tienes que cruzarla.»")
+	# Cripta bajo la Sala Egipcia, con el altar directamente bajo el pedestal de sellado.
 	cripta = RoomCripta.new()
 	cripta.name = "CriptaSotano"
-	cripta.position = Vector3(0, -9, 14)
+	cripta.position = Vector3(0, -9, -13.5)
 	$Mundo.add_child(cripta)
 	_preparar_sala(cripta)
-	var zona_cripta := ZonaActivacion.new()
-	zona_cripta.name = "ZonaCripta"
-	zona_cripta.add_child(CollisionShape3D.new())
-	zona_cripta.position = Vector3(0, -7.5, 42.0)
-	zona_cripta.id_zona = "cripta"
-	zona_cripta.mensaje_radio = "ROBERTO (radio): «Alex, perdí la señal bajo el museo. Hay tres firmas térmicas acercándose. Busca el último fragmento y vuelve por la escalera.»"
-	zona_cripta.tamano = Vector3(18.0, 3.0, 5.5)
-	zona_cripta.add_to_group("zonas")
-	$Zonas.add_child(zona_cripta)
+	_agregar_zona("cripta", cripta.position + Vector3(0, 1.5, 27.5), Vector3(18.0, 3.0, 5.0),
+		"ROBERTO (radio): «Alex, perdí la señal bajo el museo. Hay tres firmas térmicas acercándose. Busca el último fragmento y vuelve por la escalera.»")
 
 	# Oficina de seguridad (inicio del juego): pegada a la pared este del vestibulo, girada 90 grados
 	office = _preparar_sala($Mundo/OficinaSeguridad) as OfficeBuilder
+
+
+## Crea una zona activable para las salas que se construyen dinámicamente.
+func _agregar_zona(id_zona: String, pos: Vector3, tam: Vector3, mensaje: String) -> void:
+	var zona := ZonaActivacion.new()
+	zona.name = "Zona_" + id_zona
+	zona.add_child(CollisionShape3D.new())
+	zona.position = pos
+	zona.id_zona = id_zona
+	zona.mensaje_radio = mensaje
+	zona.tamano = tam
+	zona.add_to_group("zonas")
+	$Zonas.add_child(zona)
 
 func _build_player() -> void:
 	# El guardia es un nodo de la escena (scenes/player/guardia.tscn, instanciado en museum.tscn);
@@ -226,17 +275,51 @@ func _build_player() -> void:
 	player = $Guardia as Guardia
 	player.global_position = office.punto_de_aparicion() + Vector3(0, 0.05, 0)
 	player.rotation.y = OfficeBuilder.SPAWN_YAW
+	if _checkpoint_restaurado:
+		player.global_position = _checkpoint_posicion
+		player.global_rotation = _checkpoint_rotacion
+		player.velocity = Vector3.ZERO
+		salud_max = _checkpoint_salud_max
+		salud = _checkpoint_salud
+		stamina = _checkpoint_stamina
+		battery = _checkpoint_bateria
 	body_model = player.get_node("Modelo") as Node3D
 	_build_guard_model()
 	flashlight = player.get_node("Linterna") as SpotLight3D
 	linterna_pos_tercera = flashlight.position
-
 	camera = Camera3D.new()
 	camera.fov = Settings.fov
 	camera.cull_mask = 1 | 2
 	add_child(camera)
 	camera.current = true
 
+
+func _aplicar_progreso_checkpoint_a_objetos() -> void:
+	var banderas_fragmentos := {
+		"Fragmento": "frag1",
+		"Fragmento2": "frag2",
+		"Fragmento3": "frag3",
+		"Fragmento4": "frag4"
+	}
+	for interactivo in registry.lista:
+		if String(interactivo.get("tipo", "")) != "recoger" or String(interactivo.get("item", "")) != "fragmento":
+			continue
+		var nodo_fragmento := interactivo.get("nodo") as Node3D
+		if nodo_fragmento == null:
+			continue
+		var bandera := String(banderas_fragmentos.get(String(nodo_fragmento.name), ""))
+		if bandera != "" and estado.flag(bandera):
+			interactivo["activo"] = false
+			nodo_fragmento.visible = false
+	if _checkpoint_restaurado:
+		for nodo_enemigo in get_tree().get_nodes_in_group("enemigos"):
+			var enemigo := nodo_enemigo as EstatuaEnemiga
+			if enemigo == null or not _checkpoint_enemigos.has(String(enemigo.name)):
+				continue
+			var registro: Dictionary = _checkpoint_enemigos[String(enemigo.name)]
+			enemigo.activa = bool(registro.get("activa", enemigo.activa))
+			enemigo.fijada = bool(registro.get("fijada", enemigo.fijada))
+			enemigo.protegida_por_luz = bool(registro.get("protegida", enemigo.protegida_por_luz))
 func _brazos_primera_persona() -> void:
 	# Brazos de primer plano modelados con cápsulas y cajas, apoyados en los bordes bajos.
 	var manga := _flat_vista(Color(0.045, 0.085, 0.19))
@@ -439,94 +522,96 @@ func _sync_linterna_vista() -> void:
 		linterna_vista.visible = flashlight_model.visible
 
 func _build_guard_model() -> void:
-	# Alex: uniforme de guardia (camisa azul marino, pantalon negro, botas, gorra, portagafete,
-	# parche "Seguridad Museo", tiras reflectantes y cinturon con walkie y linterna).
-	var uniform := _flat(Color(0.08, 0.13, 0.28), 0.8)
-	var pants := _flat(Color(0.05, 0.05, 0.06), 0.85)
-	var boots := _flat(Color(0.03, 0.03, 0.03), 0.5)
-	var skin := _flat(Color(0.78, 0.60, 0.48), 0.7)
-	var leather := _flat(Color(0.10, 0.06, 0.04), 0.6)
-	var hair := _flat(Color(0.25, 0.15, 0.08), 0.9)
-	var reflect := _flat(Color(0.75, 0.78, 0.8), 0.4)
-	reflect.emission_enabled = true
-	reflect.emission = Color(0.5, 0.52, 0.55)
-	reflect.emission_energy_multiplier = 0.4
-
-	pierna_izquierda = _crear_pierna(-0.11, pants, boots)
-	pierna_derecha = _crear_pierna(0.11, pants, boots)
-
+	# Sustituye el maniquí de formas básicas por el modelo del guardia creado en Blender.
+	var modelo := ALEX_GLB.instantiate() as Node3D
+	modelo.name = "AlexGuardia21"
+	modelo.rotation.y = PI
+	body_model.add_child(modelo)
 	torso_model = Node3D.new()
-	torso_model.position = Vector3(0, 1.17, 0)
-	body_model.add_child(torso_model)
-	_guard_box_en(torso_model, Vector3(0.46, 0.62, 0.28), Vector3.ZERO, uniform)
-	_guard_box(Vector3(0.5, 0.07, 0.32), Vector3(0, 0.88, 0), leather)
-	brazo_izquierdo = _crear_brazo(-0.29, uniform, skin, false)
-	brazo_derecho = _crear_brazo(0.29, uniform, skin, true)
-	# Tiras reflectantes (pecho y brazos), parche del hombro y portagafete
-	_guard_box_en(torso_model, Vector3(0.47, 0.04, 0.29), Vector3(0, -0.12, 0), reflect)
-	_guard_box_en(brazo_izquierdo, Vector3(0.14, 0.035, 0.15), Vector3(0, -0.12, -0.075), reflect)
-	_guard_box_en(brazo_derecho, Vector3(0.14, 0.035, 0.15), Vector3(0, -0.12, -0.075), reflect)
-	_guard_box(Vector3(0.05, 0.07, 0.03), Vector3(0.3, 1.36, -0.08), _flat(Color(0.9, 0.75, 0.2), 0.6))
-	_guard_box(Vector3(0.1, 0.13, 0.015), Vector3(-0.1, 1.2, -0.15), _flat(Color(0.9, 0.9, 0.85), 0.5))
-	_guard_box(Vector3(0.015, 0.2, 0.015), Vector3(-0.1, 1.33, -0.14), leather)
-	# Funda del walkie en el cinturon
-	_guard_box(Vector3(0.06, 0.15, 0.04), Vector3(-0.2, 0.84, -0.17), _flat(Color(0.04, 0.04, 0.04), 0.5))
-
+	torso_model.name = "PivoteTorso"
+	torso_model.position.y = 0.94
+	modelo.add_child(torso_model)
 	cabeza_model = Node3D.new()
-	cabeza_model.position = Vector3(0, 1.55, 0)
-	body_model.add_child(cabeza_model)
-	var head := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.14
-	sphere.height = 0.28
-	head.mesh = sphere
-	head.material_override = skin
-	head.position = Vector3(0, 0.09, 0)
-	cabeza_model.add_child(head)
-	_guard_box_en(cabeza_model, Vector3(0.26, 0.1, 0.1), Vector3(0, 0.18, 0.07), hair)
-	var cara := _flat(Color(0.78, 0.60, 0.48), 0.75)
-	var ojos := _flat(Color(0.035, 0.025, 0.02), 0.45)
-	for lado in [-1.0, 1.0]:
-		_guard_box_en(cabeza_model, Vector3(0.026, 0.018, 0.012), Vector3(lado * 0.052, 0.115, -0.128), ojos)
-	_guard_box_en(cabeza_model, Vector3(0.035, 0.045, 0.035), Vector3(0, 0.075, -0.135), cara)
-	_guard_box_en(cabeza_model, Vector3(0.065, 0.012, 0.012), Vector3(0, 0.04, -0.13), ojos)
+	cabeza_model.position.y = 1.55
+	modelo.add_child(cabeza_model)
+	pierna_izquierda = Node3D.new()
+	pierna_izquierda.position = Vector3(0.115, 0.92, 0.0)
+	pierna_derecha = Node3D.new()
+	pierna_derecha.position = Vector3(-0.115, 0.92, 0.0)
+	brazo_izquierdo = Node3D.new()
+	brazo_izquierdo.position = Vector3(0.35, 0.46, 0.0)
+	brazo_derecho = Node3D.new()
+	brazo_derecho.position = Vector3(-0.35, 0.46, 0.0)
+	torso_model.add_child(brazo_izquierdo)
+	torso_model.add_child(brazo_derecho)
+	codo_izquierdo = Node3D.new()
+	codo_izquierdo.position = Vector3(0.0, -0.30, 0.0)
+	codo_derecho = Node3D.new()
+	codo_derecho.position = Vector3(0.0, -0.30, 0.0)
+	brazo_izquierdo.add_child(codo_izquierdo)
+	brazo_derecho.add_child(codo_derecho)
+	mano_derecha = Node3D.new()
+	codo_derecho.add_child(mano_derecha)
+	modelo.add_child(pierna_izquierda)
+	modelo.add_child(pierna_derecha)
+	for nodo in modelo.find_children("*", "GeometryInstance3D", true, false):
+		var pieza := nodo as GeometryInstance3D
+		var nombre := pieza.name.to_lower()
+		var lado_izquierdo := pieza.position.x > 0.0
+		if _nombre_contiene(nombre, ["pantalon", "bota", "suela", "lengueta", "cordones", "rodilla"]):
+			pieza.reparent(pierna_izquierda if lado_izquierdo else pierna_derecha, true)
+		elif _nombre_contiene(nombre, ["hombro", "manga", "puño de manga"]):
+			pieza.reparent(brazo_izquierdo if lado_izquierdo else brazo_derecho, true)
+		elif _nombre_contiene(nombre, ["antebrazo", "palma caricaturesca", "dedo redondeado", "pulgar hacia adentro"]):
+			pieza.reparent(codo_izquierdo if lado_izquierdo else codo_derecho, true)
+		elif _nombre_contiene(nombre, ["cabeza", "boca", "ceja", "iris", "ojo", "nariz", "oreja", "cabello", "mechon", "patilla", "gorra", "visera"]):
+			pieza.reparent(cabeza_model, true)
+		else:
+			pieza.reparent(torso_model, true)
+		if nombre.contains("palma caricaturesca") and pieza.get_parent() == codo_derecho:
+			mano_derecha.global_position = pieza.global_position
+		if nombre.contains("linterna sujeta al costado") or nombre.contains("lente de linterna"):
+			linterna_cinto_partes.append(pieza)
 
-	# Gorra con visera (la visera marca hacia donde mira)
-	var cap := MeshInstance3D.new()
-	var cap_mesh := CylinderMesh.new()
-	cap_mesh.top_radius = 0.16
-	cap_mesh.bottom_radius = 0.16
-	cap_mesh.height = 0.09
-	cap.mesh = cap_mesh
-	cap.material_override = uniform
-	cap.position = Vector3(0, 0.21, 0)
-	cabeza_model.add_child(cap)
-	_guard_box_en(cabeza_model, Vector3(0.22, 0.02, 0.14), Vector3(0, 0.17, -0.16), leather)
-
-	# Linterna y walkie en la mano / cinturon (aparecen al recogerlos)
+	# Linterna articulada en la mano; el modelo incluye otra guardada en el cinturón.
 	flashlight_model = MeshInstance3D.new()
+	flashlight_model.name = "LinternaEnMano"
 	var fl_mesh := CylinderMesh.new()
 	fl_mesh.top_radius = 0.035
-	fl_mesh.bottom_radius = 0.03
-	fl_mesh.height = 0.22
+	fl_mesh.bottom_radius = 0.042
+	fl_mesh.height = 0.27
+	fl_mesh.radial_segments = 12
 	flashlight_model.mesh = fl_mesh
-	flashlight_model.name = "LinternaModelo"
-	flashlight_model.material_override = _flat(Color(0.08, 0.08, 0.08), 0.4)
-	flashlight_model.position = Vector3(0, -0.08, -0.05)
-	flashlight_model.rotation_degrees = Vector3(-90, 0, 0)
+	flashlight_model.material_override = _flat(Color(0.055, 0.06, 0.07), 0.32)
+	flashlight_model.position = Vector3(0.0, 0.0, 0.06)
+	flashlight_model.rotation.x = PI * 0.5
 	flashlight_model.visible = false
 	mano_derecha.add_child(flashlight_model)
+	var lente := MeshInstance3D.new()
+	var lente_malla := SphereMesh.new()
+	lente_malla.radius = 0.036
+	lente_malla.height = 0.018
+	lente.mesh = lente_malla
+	var lente_material := StandardMaterial3D.new()
+	lente_material.albedo_color = Color(0.9, 0.78, 0.42)
+	lente_material.emission_enabled = true
+	lente_material.emission = Color(1.0, 0.65, 0.18)
+	lente_material.emission_energy_multiplier = 0.55
+	lente.material_override = lente_material
+	lente.position.y = 0.14
+	flashlight_model.add_child(lente)
+	# El GLB ya trae la radio en el cinturón; este nodo conserva el estado del inventario.
 	walkie_model = MeshInstance3D.new()
-	var wk := BoxMesh.new()
-	wk.size = Vector3(0.05, 0.13, 0.03)
-	walkie_model.mesh = wk
-	walkie_model.material_override = _flat(Color(0.12, 0.12, 0.13), 0.5)
-	walkie_model.position = Vector3(-0.2, 0.93, -0.19)
+	walkie_model.name = "EstadoWalkie"
 	walkie_model.visible = false
-	body_model.add_child(walkie_model)
-	_guard_box_en(walkie_model, Vector3(0.034, 0.045, 0.008), Vector3(0, 0.025, -0.02), _flat(Color(0.25, 0.55, 0.35), 0.4))
-	_guard_box_en(walkie_model, Vector3(0.012, 0.04, 0.012), Vector3(0.012, 0.1, 0), leather)
-	_guard_box_en(walkie_model, Vector3(0.01, 0.018, 0.01), Vector3(-0.012, -0.035, -0.02), _flat(Color(0.7, 0.12, 0.08), 0.4))
+	modelo.add_child(walkie_model)
+
+
+func _nombre_contiene(nombre: String, palabras: Array) -> bool:
+	for palabra in palabras:
+		if nombre.contains(String(palabra)):
+			return true
+	return false
 
 func _flat(color: Color, rough: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -584,18 +669,18 @@ func _animar_guardia(delta: float, velocidad: float, corriendo: bool) -> void:
 		_fase_pasos = fposmod(_fase_pasos + delta * ritmo * (0.7 + _intensidad_movimiento * 0.3), TAU)
 	var amplitud := (0.38 if not corriendo else 0.58) * minf(_intensidad_movimiento, 1.2)
 	var paso := sin(_fase_pasos) * amplitud
-	pierna_izquierda.rotation.x = paso
-	pierna_derecha.rotation.x = -paso
-	brazo_izquierdo.rotation.x = -paso * 0.72
+	pierna_izquierda.rotation.x = -paso
+	pierna_derecha.rotation.x = paso
+	brazo_izquierdo.rotation.x = paso * 0.62
 	if flashlight_model.visible:
-		brazo_derecho.rotation.x = lerpf(brazo_derecho.rotation.x, 0.3 + paso * 0.12, 10.0 * delta)
+		brazo_derecho.rotation.x = lerpf(brazo_derecho.rotation.x, -0.78, 10.0 * delta)
 	else:
-		brazo_derecho.rotation.x = -paso * 0.72
+		brazo_derecho.rotation.x = -paso * 0.62
 	if is_instance_valid(brazo_izquierdo_vista):
 		brazo_izquierdo_vista.rotation.x = brazo_izquierdo.rotation.x
 		brazo_derecho_vista.rotation.x = brazo_derecho.rotation.x
-	codo_izquierdo.rotation.x = 0.12 + absf(paso) * 0.25
-	codo_derecho.rotation.x = 0.12 + absf(paso) * 0.25
+	codo_izquierdo.rotation.x = -0.10 - absf(paso) * 0.18
+	codo_derecho.rotation.x = -0.10 - absf(paso) * 0.18
 	var inclinacion := -0.035 * _intensidad_movimiento - (0.045 if corriendo else 0.0)
 	torso_model.rotation.x = lerpf(torso_model.rotation.x, inclinacion, 7.0 * delta)
 	var inclinacion_lateral := -Input.get_axis("move_left", "move_right") * 0.04
@@ -613,6 +698,7 @@ func _connect_estado() -> void:
 	estado.sonido.connect(Sfx.tocar.bind(0.0))
 	estado.despertar.connect(func(grupo: String): _despertar(grupo, "", ""))
 	estado.inventario_cambio.connect(_on_inventario)
+	estado.checkpoint_solicitado.connect(_al_checkpoint_solicitado)
 	estado.recargar_bateria.connect(func(p: float): battery = minf(100.0, battery + p))
 	hud.set_objetivo_texto(estado.objetivo_actual())
 
@@ -662,11 +748,25 @@ func _on_zona_activada(id_zona: String, mensaje: String) -> void:
 		"paleontologia":
 			estado.poner_flag("piso3_visitado")
 			hud.show_message("Nivel 3: Pabellón de Paleontología y Bóveda de Contención.")
-			get_tree().create_timer(8.0).timeout.connect(_despertar.bind("wake_paleontologia", "fosil_despierta", "ROBERTO (radio): «Alex, ese fósil ya no está en su vitrina. No le quites la vista... y busca cómo abrir la bóveda.»"))
+			get_tree().create_timer(4.5).timeout.connect(_despertar.bind("wake_paleontologia", "fosil_despierta", "ROBERTO (radio): «Alex, los fósiles se movieron. Hay más de uno; no dejes que te rodeen.»"))
+		"sotano":
+			hud.show_message("Sótano técnico: encuentra el acceso a la cripta.")
+			if not estado.flag("checkpoint_sotano"):
+				estado.poner_flag("checkpoint_sotano")
+				_guardar_checkpoint("sotano")
+			get_tree().create_timer(4.0).timeout.connect(_despertar.bind("wake_sotano", "", ""))
 		"cripta":
 			estado.poner_flag("piso4_visitado")
 			hud.show_message("Nivel 4: Cripta del museo. Encuentra el cuarto fragmento.")
-			get_tree().create_timer(7.0).timeout.connect(_despertar.bind("wake_cripta", "momias_despiertan", "ROBERTO (radio): «¡Alex, las momias! Tres señales se están moviendo. No pierdas de vista la que viene por el pasillo.»"))
+			get_tree().create_timer(3.5).timeout.connect(_despertar.bind("wake_cripta", "momias_despiertan", "ROBERTO (radio): «¡Alex, se levantaron las momias! Hay varias señales. No pierdas de vista la que viene por el pasillo.»"))
+
+
+func _al_checkpoint_solicitado(id_checkpoint: String) -> void:
+	if id_checkpoint != "piso2" or estado.flag("checkpoint_fragmento2"):
+		return
+	estado.poner_flag("checkpoint_fragmento2")
+	if _dificultad_actual() in ["facil", "normal"]:
+		_guardar_checkpoint("piso2")
 
 # EVENTO: el jugador uso un interruptor de la escena -> prender / apagar las luces de ESA sala
 func _on_objeto_interactuado(nombre: String, encendido: bool, id_luces: String) -> void:
@@ -725,6 +825,8 @@ func _on_inventario(item: String) -> void:
 				flashlight_on = true
 				flashlight.visible = true
 				flashlight_model.visible = true
+				for pieza in linterna_cinto_partes:
+					pieza.visible = false
 				_sync_linterna_vista()
 		"walkie":
 			walkie_model.visible = true
@@ -745,6 +847,12 @@ func _on_settings_changed(_key: String) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(player) or not mouse_captured or game_over_activo:
 		return
+	_invulnerabilidad_jefe = maxf(0.0, _invulnerabilidad_jefe - delta)
+	if _dificultad_actual() == "facil" and estado.flag("boss_anubis_activo") and salud < salud_max:
+		_temporizador_regen_facil = maxf(0.0, _temporizador_regen_facil - delta)
+		if _temporizador_regen_facil <= 0.0:
+			salud = minf(salud_max, salud + salud_max * 0.015 * delta)
+			hud.set_salud(salud, salud_max, true)
 	estado.avanzar_reloj(delta)
 	_t_senuelo = maxf(0.0, _t_senuelo - delta)
 	if not estado.tiene("espejo"):
@@ -753,11 +861,26 @@ func _physics_process(delta: float) -> void:
 
 	# Movimiento relativo a hacia donde mira el guardia (W = hacia adelante)
 	var input_vec := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var running := Input.is_physical_key_pressed(KEY_SHIFT) and stamina > 5.0 and input_vec != Vector2.ZERO
+	var correr_solicitado := ControllerInput.sprint_toggle_active if Settings.sprint_toggle else Input.is_action_pressed("game_sprint")
+	var running := correr_solicitado and stamina > 0.0 and not _sprint_bloqueado_hasta_soltar and input_vec != Vector2.ZERO
+	# El stick derecho mira con velocidad independiente del framerate.
+	if mouse_captured:
+		var look_x := Input.get_axis("look_left", "look_right")
+		var look_y := Input.get_axis("look_up", "look_down")
+		if absf(look_x) > 0.08 or absf(look_y) > 0.08:
+			var sensibilidad_mando := lerpf(90.0, 300.0, clampf((Settings.sensitivity - 0.02) / 0.38, 0.0, 1.0))
+			player.rotate_y(deg_to_rad(-look_x * sensibilidad_mando * delta))
+			look_pitch = clampf(look_pitch - deg_to_rad(look_y * sensibilidad_mando * delta), deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
 	if running:
 		stamina = maxf(0.0, stamina - 22.0 * delta)
+		if stamina <= 0.0:
+			_sprint_bloqueado_hasta_soltar = true
+			if Settings.sprint_toggle:
+				ControllerInput.desactivar_correr_alternado()
 	else:
-		stamina = minf(100.0, stamina + 12.0 * delta)
+		stamina = minf(stamina_max, stamina + 12.0 * delta)
+		if not correr_solicitado:
+			_sprint_bloqueado_hasta_soltar = false
 	var speed := player.velocidad_correr if running else player.velocidad_caminar
 	if player.espejo_levantado:
 		speed *= 0.65   # con el espejo en alto caminas mas lento
@@ -801,7 +924,7 @@ func _physics_process(delta: float) -> void:
 		_actualizar_objetivo()
 
 	hud.set_bateria(battery)
-	hud.set_energia(stamina)
+	hud.set_energia(stamina, stamina_max)
 	_tick_hud(delta)
 	_tension(delta)
 
@@ -912,7 +1035,7 @@ func _actualizar_objetivo() -> void:
 	if target.is_empty():
 		hud.set_prompt("")
 	else:
-		hud.set_prompt("[E]  " + String(target["texto"]))
+		hud.set_prompt(String(target["texto"]))
 
 # ---------------------------------------------------------------- espejo de inspeccion sostenido (V)
 
@@ -940,10 +1063,128 @@ func _update_espejo() -> void:
 		material_niebla_espejo.set_shader_parameter("nivel", clampf((_peligro_actual - 0.18) * 1.45, 0.0, 0.72) if arriba else 0.0)
 	espejo_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if arriba and not bloqueado else SubViewport.UPDATE_DISABLED
 	if arriba:
-		var base_espejo := camera.global_transform.basis * Basis(Vector3.UP, PI)
-		var pos := espejo_modelo_vista.global_position if primera_persona else player.global_position + Vector3(0, CAM_PIVOT_HEIGHT, 0)
+		# El espejo siempre mira hacia atrás respecto a Alex, independiente de si la cámara
+		# de juego está en primera o tercera persona.
+		var frente := player.global_transform.basis * Vector3(0.0, sin(look_pitch), -cos(look_pitch))
+		var base_espejo := Basis.looking_at(-frente.normalized(), Vector3.UP)
+		var pos: Vector3
+		if primera_persona:
+			pos = espejo_modelo_vista.global_position
+		else:
+			# En tercera persona coloca el punto de captura junto a la mano izquierda,
+			# un poco delante del torso para que el propio modelo no tape el reflejo.
+			pos = player.global_position + Vector3(0, CAM_PIVOT_HEIGHT, 0) - player.global_transform.basis.x * 0.28 + frente.normalized() * 0.42
 		pos += base_espejo.z * 0.04
 		espejo_cam.global_transform = Transform3D(base_espejo, pos)
+
+
+func _agregar_mejoras_estamina() -> void:
+	# Se apoyan en muebles que ya forman parte de las habitaciones; no hay mesas nuevas.
+	# Las joyas elevan la salud máxima exclusiva del combate final.
+	var muebles: Array[Node3D] = [
+		$Mundo/OficinaSeguridad.get_node_or_null("Escritorio") as Node3D,
+		restoration.get_node_or_null("MesaTrabajo") as Node3D,
+		curator.get_node_or_null("EscritorioLateral") as Node3D,
+	]
+	var posiciones := [Vector3(-0.72, 0.78, 0.35), Vector3(0.30, 0.86, -0.78), Vector3(0.42, 0.75, 0.18)]
+	var nombres := ["Ración de guardia", "Anillo de la Orden", "Collar protector"]
+	for i in posiciones.size():
+		var mueble := muebles[i]
+		if not is_instance_valid(mueble):
+			continue
+		var raiz := Node3D.new()
+		raiz.name = "MejoraAtributo_%d" % (i + 1)
+		raiz.position = posiciones[i]
+		mueble.add_child(raiz)
+		if i == 0:
+			_crear_racion_visual(raiz)
+		else:
+			_crear_joya_visual(raiz, i)
+		var tipo_mejora := "mejora_estamina" if i == 0 else "mejora_salud"
+		var atributo := "estamina" if i == 0 else "salud"
+		registry.registrar(raiz, self, tipo_mejora, "Recoger " + String(nombres[i]).to_lower(), 3.0, Vector3(0, 0.24, 0), {"id": i + 1, "nombre": nombres[i], "atributo": atributo}, raiz)
+
+
+func _crear_malla_mejora(padre: Node3D, malla: Mesh, posicion: Vector3, material: Material, escala: Vector3 = Vector3.ONE, giro: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var instancia := MeshInstance3D.new()
+	instancia.mesh = malla
+	instancia.position = posicion
+	instancia.scale = escala
+	instancia.rotation_degrees = giro
+	instancia.material_override = material
+	padre.add_child(instancia)
+	return instancia
+
+
+func _crear_racion_visual(raiz: Node3D) -> void:
+	var pan := StandardMaterial3D.new()
+	pan.albedo_color = Color(0.58, 0.30, 0.10)
+	pan.roughness = 0.95
+	var miga := StandardMaterial3D.new()
+	miga.albedo_color = Color(0.86, 0.61, 0.29)
+	miga.roughness = 0.9
+	var relleno := StandardMaterial3D.new()
+	relleno.albedo_color = Color(0.26, 0.43, 0.15)
+	var queso := StandardMaterial3D.new()
+	queso.albedo_color = Color(0.92, 0.66, 0.15)
+	var tabla_base := StandardMaterial3D.new()
+	tabla_base.albedo_color = Color(0.18, 0.07, 0.035)
+	tabla_base.roughness = 0.95
+	var base := BoxMesh.new()
+	base.size = Vector3(0.42, 0.045, 0.3)
+	_crear_malla_mejora(raiz, base, Vector3(0, 0.045, 0), tabla_base)
+	var pan_abajo := CapsuleMesh.new()
+	pan_abajo.radius = 0.12
+	pan_abajo.height = 0.34
+	_crear_malla_mejora(raiz, pan_abajo, Vector3(0, 0.12, 0), pan, Vector3(1.2, 0.55, 0.8), Vector3(0, 0, 90))
+	var capa := BoxMesh.new()
+	capa.size = Vector3(0.3, 0.035, 0.19)
+	_crear_malla_mejora(raiz, capa, Vector3(0, 0.19, 0), relleno)
+	var capa_queso := BoxMesh.new()
+	capa_queso.size = Vector3(0.28, 0.025, 0.18)
+	_crear_malla_mejora(raiz, capa_queso, Vector3(0, 0.215, 0), queso)
+	var tapa := CapsuleMesh.new()
+	tapa.radius = 0.12
+	tapa.height = 0.34
+	_crear_malla_mejora(raiz, tapa, Vector3(0, 0.27, 0), miga, Vector3(1.16, 0.42, 0.78), Vector3(0, 0, 90))
+
+
+func _crear_joya_visual(raiz: Node3D, tipo_joya: int) -> void:
+	var terciopelo := StandardMaterial3D.new()
+	terciopelo.albedo_color = Color(0.16, 0.045, 0.055)
+	terciopelo.roughness = 0.92
+	var oro := StandardMaterial3D.new()
+	oro.albedo_color = Color(0.86, 0.56, 0.16)
+	oro.metallic = 0.88
+	oro.roughness = 0.24
+	var rubi := StandardMaterial3D.new()
+	rubi.albedo_color = Color(0.48, 0.035, 0.045)
+	rubi.metallic = 0.25
+	rubi.roughness = 0.22
+	var cojin := CylinderMesh.new()
+	cojin.top_radius = 0.24
+	cojin.bottom_radius = 0.28
+	cojin.height = 0.07
+	_crear_malla_mejora(raiz, cojin, Vector3(0, 0.055, 0), terciopelo)
+	var aro := TorusMesh.new()
+	aro.outer_radius = 0.18 if tipo_joya == 1 else 0.22
+	aro.inner_radius = 0.135 if tipo_joya == 1 else 0.18
+	aro.rings = 12
+	aro.ring_segments = 16
+	_crear_malla_mejora(raiz, aro, Vector3(0, 0.14, 0), oro)
+	if tipo_joya == 1:
+		var gema := SphereMesh.new()
+		gema.radius = 0.055
+		gema.height = 0.09
+		_crear_malla_mejora(raiz, gema, Vector3(0, 0.19, 0.16), rubi)
+	else:
+		var colgante := BoxMesh.new()
+		colgante.size = Vector3(0.11, 0.12, 0.045)
+		_crear_malla_mejora(raiz, colgante, Vector3(0, 0.105, 0.21), oro, Vector3.ONE, Vector3(0, 0, 45))
+		var gema_collar := SphereMesh.new()
+		gema_collar.radius = 0.045
+		gema_collar.height = 0.07
+		_crear_malla_mejora(raiz, gema_collar, Vector3(0, 0.17, 0.22), rubi)
 
 # ---------------------------------------------------------------- estatuas: dificultad
 
@@ -1017,14 +1258,155 @@ func _on_enemigo_atrapo(e: Node3D) -> void:
 	game_over_ui.mostrar("Un %s te alcanzó mientras no lo mirabas." % String(e.get("tipo")).to_lower())
 
 
+func _game_over_por_danio(motivo: String) -> void:
+	if game_over_activo:
+		return
+	game_over_activo = true
+	hud.set_peligro(1.0)
+	hud.set_prompt("")
+	registry.resaltar({})
+	game_over_ui.mostrar(motivo)
+
+
 func _on_anubis_descarga() -> void:
 	hud.show_message("Anubis levanta la lanza: ¡prepárate para esquivar!")
 
 
 func _on_anubis_varilla() -> void:
-	stamina = maxf(0.0, stamina - 24.0)
-	hud.set_energia(stamina)
-	hud.show_message("La varilla de Anubis te golpeó. Muévete antes de la siguiente descarga.")
+	if game_over_activo or _invulnerabilidad_jefe > 0.0:
+		return
+	_invulnerabilidad_jefe = 0.8
+	_temporizador_regen_facil = 5.0
+	estado.golpes_jefe += 1
+	var dano := 0.28
+	match _dificultad_actual():
+		"facil":
+			dano = 0.14
+		"normal":
+			dano = 0.20
+		"extrema":
+			dano = 1.0
+	salud = maxf(0.0, salud - salud_max * dano)
+	hud.set_salud(salud, salud_max, true)
+	Sfx.tocar("golpe")
+	if salud <= 0.0:
+		_game_over_por_danio("Anubis agotó tu salud. Esquiva las varillas y usa las vitrinas como cobertura.")
+	else:
+		hud.show_message("La varilla te hirió: salud %d%%. ¡Esquiva la siguiente descarga!" % roundi(salud / salud_max * 100.0))
+
+
+func _convocar_enemigos_jefe() -> void:
+	salud = salud_max
+	_invulnerabilidad_jefe = 0.0
+	hud.set_salud(salud, salud_max, true)
+	var pisos: Array[Array] = [[], [], [], []]
+	for nodo in get_tree().get_nodes_in_group("enemigos"):
+		var enemigo := nodo as EstatuaEnemiga
+		if enemigo == null or enemigo is AnubisBoss:
+			continue
+		var altura := enemigo.global_position.y
+		var nivel := 0 if altura < 6.0 else 1 if altura < 15.0 else 2 if altura < 22.0 else 3
+		pisos[nivel].append(enemigo)
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var convocados: Array[EstatuaEnemiga] = []
+	for piso in pisos:
+		if not piso.is_empty():
+			convocados.append(piso.pop_at(rng.randi_range(0, piso.size() - 1)) as EstatuaEnemiga)
+	while convocados.size() < 7:
+		var disponibles: Array[Array] = []
+		for piso in pisos:
+			if not piso.is_empty():
+				disponibles.append(piso)
+		if disponibles.is_empty():
+			break
+		var piso_elegido: Array = disponibles[rng.randi_range(0, disponibles.size() - 1)]
+		convocados.append(piso_elegido.pop_at(rng.randi_range(0, piso_elegido.size() - 1)) as EstatuaEnemiga)
+	var posiciones := [Vector3(-12.0, 0.0, -2.0), Vector3(12.0, 0.0, -2.0), Vector3(-12.0, 0.0, 5.5), Vector3(12.0, 0.0, 5.5), Vector3(-7.0, 0.0, 12.0), Vector3(7.0, 0.0, 12.0), Vector3(0.0, 0.0, 12.5)]
+	for i in convocados.size():
+		var enemigo := convocados[i]
+		enemigo.global_position = posiciones[i]
+		enemigo.region = Rect2(-15.0, -15.0, 30.0, 30.0)
+		enemigo.fijada = false
+		enemigo.protegida_por_luz = false
+		enemigo.visible = true
+		enemigo.velocidad = maxf(enemigo.velocidad, 1.25)
+		enemigo.activa = true
+		if enemigo.has_node("Bloqueo"):
+			(enemigo.get_node("Bloqueo") as StaticBody3D).collision_layer = 1
+	hud.show_message("Las criaturas de los otros pisos irrumpen en la sala. Vigila tu salud y la secuencia de las vitrinas.")
+
+
+func _dificultad_actual() -> String:
+	return String(Engine.get_meta("game_difficulty", "normal"))
+
+
+func _restaurar_checkpoint_al_inicio() -> void:
+	if not bool(Engine.get_meta("retry_checkpoint", false)):
+		return
+	if Engine.has_meta("retry_checkpoint"):
+		Engine.remove_meta("retry_checkpoint")
+	if not Engine.has_meta("checkpoint_data"):
+		return
+	var datos: Dictionary = Engine.get_meta("checkpoint_data", {})
+	if datos.is_empty():
+		return
+	estado.items = (datos.get("items", {}) as Dictionary).duplicate(true)
+	estado.flags = (datos.get("flags", {}) as Dictionary).duplicate(true)
+	estado.minutos = float(datos.get("minutos", 0.0))
+	estado.secuencia_vitrinas = String(datos.get("secuencia_vitrinas", ""))
+	estado.estatuas_observadas = (datos.get("estatuas_observadas", {}) as Dictionary).duplicate(true)
+	estado.notas_recogidas.clear()
+	for nota_guardada in datos.get("notas_recogidas", []):
+		estado.notas_recogidas.append((nota_guardada as Dictionary).duplicate(true))
+	estado.intentos_vitrina_fallidos = int(datos.get("intentos_vitrina_fallidos", 0))
+	estado.codigos_candado = (datos.get("codigos_candado", {}) as Dictionary).duplicate(true)
+	estado.golpes_jefe = int(datos.get("golpes_jefe", 0))
+	_checkpoint_posicion = datos.get("posicion", Vector3.ZERO)
+	_checkpoint_rotacion = datos.get("rotacion", Vector3.ZERO)
+	_checkpoint_salud = float(datos.get("salud", 100.0))
+	_checkpoint_salud_max = float(datos.get("salud_max", 100.0))
+	_checkpoint_stamina = float(datos.get("stamina", 100.0))
+	_checkpoint_bateria = float(datos.get("bateria", 100.0))
+	_checkpoint_enemigos = (datos.get("enemigos", {}) as Dictionary).duplicate(true)
+	_checkpoint_restaurado = true
+
+
+func _guardar_checkpoint(id_checkpoint: String) -> void:
+	var dificultad := _dificultad_actual()
+	if id_checkpoint == "piso2" and dificultad not in ["facil", "normal"]:
+		return
+	if dificultad == "extrema" or not is_instance_valid(player):
+		return
+	var estado_enemigos: Dictionary = {}
+	for nodo_enemigo in get_tree().get_nodes_in_group("enemigos"):
+		var enemigo := nodo_enemigo as EstatuaEnemiga
+		if enemigo:
+			estado_enemigos[String(enemigo.name)] = {
+				"activa": enemigo.activa,
+				"fijada": enemigo.fijada,
+				"protegida": enemigo.protegida_por_luz
+			}
+	Engine.set_meta("checkpoint_data", {
+		"id": id_checkpoint,
+		"items": estado.items.duplicate(true),
+		"flags": estado.flags.duplicate(true),
+		"minutos": estado.minutos,
+		"secuencia_vitrinas": estado.secuencia_vitrinas,
+		"estatuas_observadas": estado.estatuas_observadas.duplicate(true),
+		"notas_recogidas": estado.notas_recogidas.duplicate(true),
+		"intentos_vitrina_fallidos": estado.intentos_vitrina_fallidos,
+		"codigos_candado": estado.codigos_candado.duplicate(true),
+		"golpes_jefe": estado.golpes_jefe,
+		"posicion": player.global_position,
+		"rotacion": player.global_rotation,
+		"enemigos": estado_enemigos,
+		"salud": salud,
+		"salud_max": salud_max,
+		"stamina": stamina,
+		"bateria": battery
+	})
+	hud.show_message("Punto de control guardado: %s." % ("Galería Medieval" if id_checkpoint == "piso2" else "sótano"))
 
 
 func _on_anubis_derrotado() -> void:
@@ -1041,7 +1423,57 @@ func _on_anubis_derrotado() -> void:
 func _mostrar_victoria() -> void:
 	hud.set_prompt("")
 	registry.resaltar({})
-	game_over_ui.mostrar_victoria()
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	_guardar_reporte_final()
+	get_tree().change_scene_to_file("res://scenes/ending_cinematic.tscn")
+
+
+func _guardar_reporte_final() -> void:
+	var estatuas_vistas := estado.estatuas_observadas.size()
+	var notas_leidas := estado.notas_recogidas.size()
+	var piezas := estado.fragmentos_total()
+	var porcentaje_piezas := 40.0 * float(piezas) / float(GameState.FRAGMENTOS_TOTALES)
+	var porcentaje_estatuas := 30.0 * float(estatuas_vistas) / maxf(1.0, float(_estatuas_totales))
+	var porcentaje_notas := 15.0 * float(notas_leidas) / maxf(1.0, float(_notas_totales))
+	var porcentaje_pulcritud := 10.0 if estado.intentos_vitrina_fallidos == 0 else maxf(0.0, 10.0 - estado.intentos_vitrina_fallidos * 2.0)
+	var porcentaje_salud := 5.0 * clampf(salud / maxf(salud_max, 1.0), 0.0, 1.0)
+	var total := roundi(porcentaje_piezas + porcentaje_estatuas + porcentaje_notas + porcentaje_pulcritud + porcentaje_salud)
+	var rango := "C"
+	if total >= 95:
+		rango = "S"
+	elif total >= 90:
+		rango = "A+"
+	elif total >= 82:
+		rango = "A"
+	elif total >= 70:
+		rango = "B"
+	elif total >= 55:
+		rango = "C"
+	else:
+		rango = "D"
+	var vistas: Array[String] = []
+	for nombre in estado.estatuas_observadas.keys():
+		vistas.append("%s (%s)" % [String(estado.estatuas_observadas[nombre]), String(nombre)])
+	var sin_ver: Array[String] = []
+	for nodo in get_tree().get_nodes_in_group("enemigos"):
+		var enemigo := nodo as EstatuaEnemiga
+		if enemigo and not enemigo is AnubisBoss and not estado.estatuas_observadas.has(String(enemigo.name)):
+			sin_ver.append("%s (%s)" % [enemigo.tipo, String(enemigo.name)])
+	var notas_vistas: Array[String] = []
+	var notas_pendientes: Array[String] = []
+	for titulo_nota in _titulos_notas:
+		if estado.notas_recogidas.any(func(nota: Dictionary) -> bool: return String(nota.get("titulo", "")) == titulo_nota):
+			notas_vistas.append(titulo_nota)
+		else:
+			notas_pendientes.append(titulo_nota)
+	Settings.last_game_report = {
+		"porcentaje": total, "rango": rango, "estatuas_vistas": vistas,
+		"estatuas_faltantes": sin_ver, "notas": notas_leidas, "notas_totales": _notas_totales,
+		"notas_leidas_lista": notas_vistas, "notas_pendientes": notas_pendientes,
+		"fragmentos": piezas, "intentos_vitrina": estado.intentos_vitrina_fallidos,
+		"golpes_jefe": estado.golpes_jefe, "mejoras": int(estado.flag("mejora_atributo_1")) + int(estado.flag("mejora_atributo_2")) + int(estado.flag("mejora_atributo_3")),
+		"salud": roundi(salud)
+	}
 
 ## Walkie-talkie como senuelo: lo dejas sonando unos pasos al frente y las armaduras van hacia el pitido
 ## en vez de ir por ti (sirve para alejarlas de una puerta). Enfriamiento de 25 s.
@@ -1080,7 +1512,72 @@ func _lanzar_senuelo() -> void:
 func _interact() -> void:
 	_update_camera(0.0)
 	_actualizar_objetivo()
+	if not target.is_empty() and String(target.get("tipo", "")) == "examinar":
+		_registrar_estatua_observada(target)
+	if not target.is_empty() and String(target.get("tipo", "")) == "nota":
+		var datos_nota: Dictionary = target.get("nota", {})
+		estado.guardar_nota(datos_nota)
+		# Solo los papeles sueltos marcados como consumibles se guardan y desaparecen; las placas,
+		# vitrinas, libros, credenciales y terminales permanecen en sus estructuras.
+		if bool(target.get("consumible", false)):
+			var nodo_nota := target.get("nodo") as Node3D
+			registry.quitar(target)
+			if is_instance_valid(nodo_nota):
+				nodo_nota.queue_free()
 	registry.interactuar(target)
+
+
+func _registrar_estatua_observada(interactuable: Dictionary) -> void:
+	var nombre_exacto := String(interactuable.get("enemy_name", ""))
+	if nombre_exacto != "":
+		estado.registrar_estatua(nombre_exacto, String(interactuable.get("enemy_type", "ESTATUA")))
+		return
+	var nodo_objetivo := interactuable.get("nodo") as Node3D
+	if nodo_objetivo == null:
+		return
+	var mejor: EstatuaEnemiga
+	var distancia := 3.5
+	for nodo in get_tree().get_nodes_in_group("enemigos"):
+		var enemigo := nodo as EstatuaEnemiga
+		if enemigo == null:
+			continue
+		var d := enemigo.global_position.distance_to(nodo_objetivo.global_position)
+		if d < distancia:
+			distancia = d
+			mejor = enemigo
+	if mejor:
+		estado.registrar_estatua(String(mejor.name), String(mejor.tipo))
+
+
+func interactuar(it: Dictionary) -> void:
+	var tipo := String(it.get("tipo", ""))
+	if tipo not in ["mejora_estamina", "mejora_salud"]:
+		return
+	var id := str(it.get("id", 0))
+	var flag_id := "mejora_atributo_" + id
+	if estado.flag(flag_id):
+		return
+	estado.poner_flag(flag_id)
+	registry.quitar(it)
+	var raiz := it.get("resaltar") as Node
+	if is_instance_valid(raiz):
+		raiz.queue_free()
+	var atributo := String(it.get("atributo", "estamina"))
+	var nombre := String(it.get("nombre", "Mejora"))
+	if atributo == "salud":
+		var salud_previa := salud_max
+		salud_max *= 1.2
+		if estado.flag("boss_anubis_activo"):
+			salud = minf(salud_max, salud + salud_max - salud_previa)
+			hud.set_salud(salud, salud_max, true)
+		estado.mensaje.emit("%s: aumentó 20 por ciento la salud máxima del jefe final." % nombre)
+	else:
+		var estamina_previa := stamina_max
+		stamina_max *= 1.2
+		stamina = minf(stamina_max, stamina + estamina_previa * 0.2)
+		hud.set_energia(stamina, stamina_max)
+		estado.mensaje.emit("%s: aumentó 20 por ciento tu estamina máxima." % nombre)
+	Sfx.tocar("pickup")
 
 func _toggle_flashlight() -> void:
 	if not estado.tiene("linterna"):
@@ -1100,30 +1597,27 @@ func _alternar_espejo() -> void:
 	hud.show_message("Espejo levantado. Revisa detrás de ti." if _espejo_solicitado else "Espejo guardado.")
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		match event.keycode:
-			KEY_ESCAPE:
-				_toggle_pause()
-			KEY_E:
-				if mouse_captured:
-					_interact()
-			KEY_F:
-				if mouse_captured:
-					_toggle_flashlight()
-			KEY_R:
-				if mouse_captured:
-					_lanzar_senuelo()
-			KEY_C:
-				if mouse_captured:
-					_alternar_vista()
-			KEY_V:
-				if mouse_captured:
-					_alternar_espejo()
-	elif event is InputEventMouseButton and event.pressed and mouse_captured:
-		if event.button_index == MOUSE_BUTTON_LEFT:
-			_interact()
-		elif event.button_index == MOUSE_BUTTON_RIGHT:
-			_toggle_flashlight()
+	if event.is_action_pressed("game_pause"):
+		_toggle_pause()
+		get_viewport().set_input_as_handled()
+	elif mouse_captured and event.is_action_pressed("game_interact"):
+		_interact()
+		get_viewport().set_input_as_handled()
+	elif mouse_captured and event.is_action_pressed("game_flashlight"):
+		_toggle_flashlight()
+		get_viewport().set_input_as_handled()
+	elif mouse_captured and event.is_action_pressed("game_decoy"):
+		_lanzar_senuelo()
+		get_viewport().set_input_as_handled()
+	elif mouse_captured and event.is_action_pressed("game_view"):
+		_alternar_vista()
+		get_viewport().set_input_as_handled()
+	elif mouse_captured and event.is_action_pressed("game_notes"):
+		note_viewer.abrir_archivo(estado.notas_recogidas)
+		get_viewport().set_input_as_handled()
+	elif mouse_captured and event.is_action_pressed("game_mirror"):
+		_alternar_espejo()
+		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and mouse_captured:
 		var sens := Settings.sensitivity
 		_sway_mouse.x = clampf(_sway_mouse.x + event.relative.x * sens * 0.00022, -0.065, 0.065)
@@ -1242,13 +1736,14 @@ func _make_panel(title: String, buttons: Array) -> Panel:
 
 	if es_pausa:
 		var pie := Label.new()
-		pie.text = "ESC  ·  VOLVER AL JUEGO"
+		pie.text = _texto_ayuda_pausa()
 		pie.position = Vector2(30, panel_size.y - 36)
 		pie.size = Vector2(panel_size.x - 60, 20)
 		pie.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		pie.add_theme_font_size_override("font_size", 12)
 		pie.add_theme_color_override("font_color", Color(0.48, 0.54, 0.55))
 		panel.add_child(pie)
+		pause_footer = pie
 	return panel
 
 func _tamano_panel(titulo: String) -> Vector2:
@@ -1286,6 +1781,7 @@ func _make_options_panel() -> Panel:
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	panel.add_child(scroll)
 	var options := OptionsPanel.new()
+	options.mostrar_opciones_hud = true
 	options.custom_minimum_size = Vector2(panel_size.x - 78, 0)
 	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(options)
@@ -1301,9 +1797,10 @@ func _make_controls_panel() -> Panel:
 	var panel := _make_panel("CONTROLES", [])
 	var panel_size: Vector2 = panel.get_meta("tamano_panel")
 	var info := Label.new()
-	info.text = "W A S D   Moverse\nShift     Correr\nMouse     Cámara\nC         Cambiar vista\nV         Subir / bajar espejo\nE / Clic  Usar, recoger, leer\nF / Clic der.  Linterna\nR         Walkie como señuelo\nESC       Pausa\nF11       Pantalla completa\n\nLas estatuas solo se mueven\ncuando NO las miras."
+	info.name = "InfoControles"
+	info.text = _texto_controles()
 	info.position = Vector2(30, 95)
-	info.add_theme_font_size_override("font_size", 18)
+	info.add_theme_font_size_override("font_size", 16)
 	panel.add_child(info)
 	var back := Button.new()
 	back.text = "VOLVER"
@@ -1313,7 +1810,41 @@ func _make_controls_panel() -> Panel:
 	panel.add_child(back)
 	return panel
 
+
+func _on_input_device_changed(using_gamepad: bool) -> void:
+	if (pause_panel.visible or options_panel.visible or controls_panel.visible or game_over_activo):
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if using_gamepad else Input.MOUSE_MODE_VISIBLE
+	if is_instance_valid(pause_footer):
+		pause_footer.text = _texto_ayuda_pausa()
+	if controls_panel.visible:
+		var info := controls_panel.get_node_or_null("InfoControles") as Label
+		if info:
+			info.text = _texto_controles()
+
+
+func _texto_ayuda_pausa() -> String:
+	if ControllerInput.using_gamepad:
+		return "%s PAUSAR  ·  %s VOLVER" % [ControllerInput.active_button_label(JOY_BUTTON_START), ControllerInput.active_button_label(JOY_BUTTON_B)]
+	return "ESC  PAUSAR / VOLVER"
+
+
+func _texto_controles() -> String:
+	var teclado := func(accion: StringName) -> String:
+		return ControllerInput.key_label(accion)
+	var mando := func(accion: StringName) -> String:
+		return ControllerInput.active_button_label(ControllerInput.get_button_binding(accion))
+	return "TECLADO Y MOUSE\n%s %s %s %s mover · Mouse mirar · %s correr · %s usar\n%s linterna · %s señuelo · %s espejo · %s perspectiva · %s pausa\n\nMANDO\nStick izquierdo mover · Stick derecho mirar / desplazar opciones y notas\n%s correr · %s usar · %s linterna · %s señuelo · %s espejo\n%s perspectiva · %s pausa / volver\n\nReasigna teclas y botones por separado en Opciones.\nLas estatuas solo se mueven cuando NO las miras." % [teclado.call(&"move_forward"), teclado.call(&"move_left"), teclado.call(&"move_back"), teclado.call(&"move_right"), teclado.call(&"game_sprint"), teclado.call(&"game_interact"), teclado.call(&"game_flashlight"), teclado.call(&"game_decoy"), teclado.call(&"game_mirror"), teclado.call(&"game_view"), teclado.call(&"game_pause"), mando.call(&"game_sprint"), mando.call(&"game_interact"), mando.call(&"game_flashlight"), mando.call(&"game_decoy"), mando.call(&"game_mirror"), mando.call(&"game_view"), ControllerInput.active_button_label(JOY_BUTTON_START)]
+
 func _toggle_pause() -> void:
+	if note_viewer.abierto:
+		note_viewer.cerrar()
+		return
+	if code_lock.abierto:
+		code_lock.cerrar()
+		return
+	if game_over_activo:
+		game_over_ui._al_menu()
+		return
 	if options_panel.visible or controls_panel.visible:
 		_hide_subpanels()
 		return
@@ -1323,9 +1854,21 @@ func _toggle_pause() -> void:
 		pause_panel.visible = true
 		pause_backdrop.visible = true
 		mouse_captured = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if ControllerInput.using_gamepad else Input.MOUSE_MODE_VISIBLE
 		get_tree().paused = true
 		pause_continue_button.call_deferred("grab_focus")
+
+func _retroceder_menu_mando() -> void:
+	if note_viewer.abierto:
+		note_viewer.cerrar()
+	elif code_lock.abierto:
+		code_lock.cerrar()
+	elif game_over_activo:
+		game_over_ui._al_menu()
+	elif options_panel.visible or controls_panel.visible:
+		_hide_subpanels()
+	elif pause_panel.visible:
+		_resume()
 
 func _resume() -> void:
 	_hide_subpanels()
@@ -1338,19 +1881,33 @@ func _resume() -> void:
 func _show_options() -> void:
 	pause_panel.visible = false
 	options_panel.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if ControllerInput.using_gamepad else Input.MOUSE_MODE_VISIBLE
+	_enfocar_primer_control(options_panel)
 
 func _show_controls() -> void:
 	pause_panel.visible = false
 	controls_panel.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if ControllerInput.using_gamepad else Input.MOUSE_MODE_VISIBLE
+	_enfocar_primer_control(controls_panel)
 
 func _hide_subpanels() -> void:
 	options_panel.visible = false
 	controls_panel.visible = false
 	pause_panel.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if ControllerInput.using_gamepad else Input.MOUSE_MODE_VISIBLE
+	pause_continue_button.grab_focus()
+
+
+func _enfocar_primer_control(root: Control) -> void:
+	for nodo in root.find_children("*", "Control", true, false):
+		var control := nodo as Control
+		if control.focus_mode != Control.FOCUS_NONE and control.is_visible_in_tree():
+			control.call_deferred("grab_focus")
+			return
 
 func _back_to_menu() -> void:
 	Sfx.zumbido(false)
 	pause_backdrop.visible = false
 	get_tree().paused = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if ControllerInput.using_gamepad else Input.MOUSE_MODE_VISIBLE
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")

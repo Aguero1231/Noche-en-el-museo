@@ -19,7 +19,17 @@ var fov := 70.0
 var brightness := 1.0
 var show_fps := false
 var quality := 1
-var trailer_mode := false
+var sprint_toggle := true
+var hud_show_resources := true
+var hud_show_objective := true
+var hud_show_clock := true
+var hud_show_controls := true
+var hud_show_prompts := true
+var hud_show_notifications := true
+var hud_filter := false
+var controller_bindings: Dictionary = {}
+var keyboard_bindings: Dictionary = {}
+var last_game_report: Dictionary = {}
 
 var _fps_layer: CanvasLayer
 var _fps_label: Label
@@ -63,8 +73,22 @@ func set_setting(key: String, value: Variant) -> void:
 			brightness = clampf(float(value), 0.5, 1.8)
 		"show_fps":
 			show_fps = bool(value)
-		"trailer_mode":
-			trailer_mode = bool(value)
+		"sprint_toggle":
+			sprint_toggle = bool(value)
+		"hud_show_resources":
+			hud_show_resources = bool(value)
+		"hud_show_objective":
+			hud_show_objective = bool(value)
+		"hud_show_clock":
+			hud_show_clock = bool(value)
+		"hud_show_controls":
+			hud_show_controls = bool(value)
+		"hud_show_prompts":
+			hud_show_prompts = bool(value)
+		"hud_show_notifications":
+			hud_show_notifications = bool(value)
+		"hud_filter":
+			hud_filter = bool(value)
 		"quality":
 			quality = clampi(int(value), 0, 2)
 		_:
@@ -73,7 +97,18 @@ func set_setting(key: String, value: Variant) -> void:
 	changed.emit(key)
 
 
-func reset_defaults(reset_trailer_mode: bool = true) -> void:
+func set_controller_bindings(bindings: Dictionary) -> void:
+	controller_bindings = bindings.duplicate(true)
+	changed.emit("controller_bindings")
+
+
+func set_keyboard_bindings(bindings: Dictionary) -> void:
+	keyboard_bindings = bindings.duplicate(true)
+	changed.emit("keyboard_bindings")
+
+
+func reset_defaults() -> void:
+	ControllerInput.reset_bindings()
 	set_setting("fullscreen", false)
 	set_setting("vsync", true)
 	set_setting("volume", 1.0)
@@ -81,14 +116,20 @@ func reset_defaults(reset_trailer_mode: bool = true) -> void:
 	set_setting("fov", 70.0)
 	set_setting("brightness", 1.0)
 	set_setting("show_fps", false)
+	set_setting("sprint_toggle", true)
 	set_setting("quality", 1)
-	if reset_trailer_mode:
-		set_setting("trailer_mode", false)
+	set_setting("hud_show_resources", true)
+	set_setting("hud_show_objective", true)
+	set_setting("hud_show_clock", true)
+	set_setting("hud_show_controls", true)
+	set_setting("hud_show_prompts", true)
+	set_setting("hud_show_notifications", true)
+	set_setting("hud_filter", false)
 	save_settings()
 
 
 func apply_all() -> void:
-	for k in ["fullscreen", "vsync", "volume", "show_fps", "quality"]:
+	for k in ["fullscreen", "vsync", "volume", "show_fps", "sprint_toggle", "quality", "hud_show_resources", "hud_show_objective", "hud_show_clock", "hud_show_controls", "hud_show_prompts", "hud_show_notifications", "hud_filter"]:
 		_apply(k)
 
 
@@ -101,8 +142,17 @@ func save_settings() -> void:
 	cfg.set_value("settings", "fov", fov)
 	cfg.set_value("settings", "brightness", brightness)
 	cfg.set_value("settings", "show_fps", show_fps)
+	cfg.set_value("settings", "sprint_toggle", sprint_toggle)
 	cfg.set_value("settings", "quality", quality)
-	cfg.set_value("settings", "trailer_mode", trailer_mode)
+	cfg.set_value("settings", "hud_show_resources", hud_show_resources)
+	cfg.set_value("settings", "hud_show_objective", hud_show_objective)
+	cfg.set_value("settings", "hud_show_clock", hud_show_clock)
+	cfg.set_value("settings", "hud_show_controls", hud_show_controls)
+	cfg.set_value("settings", "hud_show_prompts", hud_show_prompts)
+	cfg.set_value("settings", "hud_show_notifications", hud_show_notifications)
+	cfg.set_value("settings", "hud_filter", hud_filter)
+	cfg.set_value("controller", "bindings", controller_bindings)
+	cfg.set_value("keyboard", "bindings", keyboard_bindings)
 	cfg.save(PATH)
 
 
@@ -110,6 +160,8 @@ func load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(PATH) != OK:
 		return
+	controller_bindings = cfg.get_value("controller", "bindings", {})
+	keyboard_bindings = cfg.get_value("keyboard", "bindings", {})
 	fullscreen = bool(cfg.get_value("settings", "fullscreen", fullscreen))
 	vsync = bool(cfg.get_value("settings", "vsync", vsync))
 	volume = clampf(float(cfg.get_value("settings", "volume", volume)), 0.0, 1.0)
@@ -117,8 +169,26 @@ func load_settings() -> void:
 	fov = clampf(float(cfg.get_value("settings", "fov", fov)), 50.0, 110.0)
 	brightness = clampf(float(cfg.get_value("settings", "brightness", brightness)), 0.5, 1.8)
 	show_fps = bool(cfg.get_value("settings", "show_fps", show_fps))
+	sprint_toggle = bool(cfg.get_value("settings", "sprint_toggle", sprint_toggle))
 	quality = clampi(int(cfg.get_value("settings", "quality", quality)), 0, 2)
-	trailer_mode = bool(cfg.get_value("settings", "trailer_mode", trailer_mode))
+	var tiene_ajustes_hud := cfg.has_section_key("settings", "hud_show_resources")
+	if tiene_ajustes_hud:
+		hud_show_resources = bool(cfg.get_value("settings", "hud_show_resources", hud_show_resources))
+		hud_show_objective = bool(cfg.get_value("settings", "hud_show_objective", hud_show_objective))
+		hud_show_clock = bool(cfg.get_value("settings", "hud_show_clock", hud_show_clock))
+		hud_show_controls = bool(cfg.get_value("settings", "hud_show_controls", hud_show_controls))
+		hud_show_prompts = bool(cfg.get_value("settings", "hud_show_prompts", hud_show_prompts))
+		hud_show_notifications = bool(cfg.get_value("settings", "hud_show_notifications", hud_show_notifications))
+		hud_filter = bool(cfg.get_value("settings", "hud_filter", hud_filter))
+	elif bool(cfg.get_value("settings", "trailer_mode", false)):
+		# Migra el antiguo modo tráiler a los controles individuales del HUD.
+		hud_show_resources = false
+		hud_show_objective = false
+		hud_show_clock = false
+		hud_show_controls = false
+		hud_show_prompts = false
+		hud_show_notifications = false
+		hud_filter = true
 
 
 func _apply(key: String) -> void:
@@ -133,9 +203,9 @@ func _apply(key: String) -> void:
 			AudioServer.set_bus_mute(bus, volume <= 0.001)
 			AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(volume, 0.001)))
 		"show_fps":
-			_fps_layer.visible = show_fps and not trailer_mode
-		"trailer_mode":
-			_fps_layer.visible = show_fps and not trailer_mode
+			_actualizar_visibilidad_fps()
+		"hud_show_resources", "hud_show_objective", "hud_show_clock", "hud_show_controls", "hud_show_prompts", "hud_show_notifications", "hud_filter":
+			_actualizar_visibilidad_fps()
 		"quality":
 			var vp := get_viewport()
 			vp.msaa_3d = Viewport.MSAA_2X if quality >= 2 else Viewport.MSAA_DISABLED
@@ -180,3 +250,8 @@ func _build_fps_label() -> void:
 	_fps_label.add_theme_constant_override("outline_size", 5)
 	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fps_layer.add_child(_fps_label)
+
+
+func _actualizar_visibilidad_fps() -> void:
+	var hud_visible := hud_show_resources or hud_show_objective or hud_show_clock or hud_show_controls or hud_show_prompts or hud_show_notifications
+	_fps_layer.visible = show_fps and hud_visible

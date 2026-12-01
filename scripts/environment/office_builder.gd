@@ -610,7 +610,7 @@ func _crear_escritorio() -> void:
 	plano += "[b]Seguridad[/b]: esta oficina, al este del vestíbulo. [b]Sala de Control[/b]: al lado, hacia el sur.\n"
 	plano += "[b]Oficina de la Dra. Torres[/b] y [b]Restauración[/b]: al oeste del vestíbulo.\n\n"
 	plano += "[i]Piso 2: Galería Medieval y Armería. Piso 3: Paleontología y Bóveda.[/i]"
-	nota(mapa, "Mirar plano del museo", "Plano del museo", plano, "papel", "", mapa)
+	nota(mapa, "Mirar plano del museo", "Plano del museo", plano, "papel", "", mapa, Callable(), 3.0, Vector3.ZERO, false)
 
 	var libreta := _nodo("Libreta", Vector3(-0.88, sup + 0.01, 0.3), 12, mesa_trabajo)
 	_caja("Hojas", Vector3(0.2, 0.02, 0.28), Vector3.ZERO, _mat(Color(0.75, 0.7, 0.55), 0.9), libreta, false)
@@ -635,7 +635,7 @@ func _crear_escritorio() -> void:
 	cr += "[b]1)[/b] Haz tu ronda cada hora (la hoja está en tu libreta).\n"
 	cr += "[b]2)[/b] Las luces fallan desde que instalaron el generador nuevo. No te asustes.\n"
 	cr += "[b]3)[/b] Hoy llegó un paquete confidencial para la Dra. Torres. Lo dejó en Restauración. Nadie debe tocarlo.\n"
-	cr += "[b]4)[/b] Si necesitas algo de su oficina, el candado usa la fecha de hoy, día y mes (cuatro dígitos). No le digas que te lo dije.\n"
+	cr += "[b]4)[/b] Cambiaron el código de la oficina para este turno: [b]%s[/b]. No lo dejes escrito en el registro.\n" % estado.codigo_actual("PuertaElena")
 	cr += "[b]5)[/b] Linterna y walkie están sobre el escritorio. Radio: canal 3.\n\n"
 	cr += "Seguro no pasa nada. Los de la tarde dicen que las estatuas «se ven raras» pero ya sabes cómo son.\n\n"
 	cr += "[i]P.D. Si ves algo moverse, probablemente sea el viento. En un museo cerrado. Ja.[/i]"
@@ -792,7 +792,7 @@ func _crear_pared_frente() -> void:
 	tc += "El [b]viernes 13[/b] está marcado con un círculo rojo.\n\n"
 	tc += "Debajo, con letra de Alex: «Primer turno de noche. ¡Por fin un trabajo!»\n\n"
 	tc += "[i]Fecha de hoy: 13 de octubre → día 13, mes 10.[/i]"
-	nota(cal, "Mirar calendario", "Calendario", tc, "papel", "", cal)
+	nota(cal, "Mirar calendario", "Calendario", tc, "papel", "", cal, Callable(), 3.0, Vector3.ZERO, false)
 
 	# Corcho con avisos (protocolo de emergencia)
 	var cork := _nodo("Corcho", Vector3(0.7, 1.65, z), 180)
@@ -811,7 +811,7 @@ func _crear_pared_frente() -> void:
 	ta += "· Los elevadores quedan fuera de servicio; usar la escalera de servicio (con tarjeta).\n\n"
 	ta += "[b]AVISO DE LA CURADORA:[/b] Prohibido tocar el paquete de Restauración. Atte. Dra. E. Torres.\n\n"
 	ta += "[i]Recordatorio: pilas de repuesto en recepción y en la sala de control.[/i]"
-	nota(cork, "Leer avisos del corcho", "Avisos", ta, "papel", "", cork)
+	nota(cork, "Leer avisos del corcho", "Avisos", ta, "papel", "", cork, Callable(), 3.0, Vector3.ZERO, false)
 
 
 func _crear_consola_camaras() -> void:
@@ -856,7 +856,7 @@ func _registrar_pared_derecha() -> void:
 		t += "3. [b]Restauración[/b] ...... [color=#a33]FALTA[/color]  (la tiene la Dra. Torres)\n"
 		t += "4. [b]Bóveda[/b] ............ [color=#a33]FALTA[/color]\n\n"
 		t += "[i]Se necesita una tarjeta de acceso para esas puertas.[/i]"
-		nota(tablero, "Revisar tablero de llaves", "Tablero de llaves", t, "papel", "", tablero)
+		nota(tablero, "Revisar tablero de llaves", "Tablero de llaves", t, "papel", "", tablero, Callable(), 3.0, Vector3.ZERO, false)
 	var radio_base := deco.get_node_or_null("Radio") as Node3D
 	if radio_base:
 		reg(radio_base, "radio_base", "Escuchar radio", {}, 3.4, Vector3.ZERO, radio_base)

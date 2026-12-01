@@ -31,7 +31,8 @@ var finished := false
 
 
 func _ready() -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	ControllerInput.input_device_changed.connect(_on_input_device_changed)
+	_on_input_device_changed(ControllerInput.using_gamepad)
 	if Engine.has_meta("next_scene"):
 		target_path = str(Engine.get_meta("next_scene"))
 		Engine.remove_meta("next_scene")
@@ -44,6 +45,10 @@ func _ready() -> void:
 		push_error("No se pudo iniciar la carga de: " + target_path)
 		set_process(false)
 		get_tree().change_scene_to_file.call_deferred(target_path)
+
+
+func _on_input_device_changed(using_gamepad: bool) -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if using_gamepad else Input.MOUSE_MODE_VISIBLE
 
 
 func _process(delta: float) -> void:

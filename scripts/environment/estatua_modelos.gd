@@ -10,6 +10,24 @@ extends RefCounted
 
 const BuildUtils = preload("res://scripts/environment/build_utils.gd")
 const ARMADURA_GLB: PackedScene = preload("res://assets/enemies/armadura_orden_acero.glb")
+const ANPUT_GLB: PackedScene = preload("res://assets/enemies/anput.glb")
+const ANUBIS_GLB: PackedScene = preload("res://assets/enemies/anubis_jefe.glb")
+
+
+static func anput(padre: Node3D, escala: float = 1.0) -> Node3D:
+	var visual := ANPUT_GLB.instantiate() as Node3D
+	visual.name = "Visual"
+	visual.scale = Vector3.ONE * escala
+	padre.add_child(visual)
+	return visual
+
+
+static func anubis(padre: Node3D, escala: float = 1.0) -> Node3D:
+	var visual := ANUBIS_GLB.instantiate() as Node3D
+	visual.name = "Visual"
+	visual.scale = Vector3.ONE * escala
+	padre.add_child(visual)
+	return visual
 
 
 # ---------------------------------------------------------------- matematicas de escultura

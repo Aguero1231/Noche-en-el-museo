@@ -42,7 +42,8 @@ func build() -> void:
 
 func _escritorio_principal() -> void:
 	# Escritorio junto a la pared oeste (su frente mira hacia +x: hacia la puerta)
-	escritorio(Vector3(-15.1, 0, 20.0), 90.0, 2.4, 1.0, 0.76)
+	var escritorio_principal := escritorio(Vector3(-15.1, 0, 20.0), 90.0, 2.4, 1.0, 0.76)
+	escritorio_principal.name = "EscritorioPrincipal"
 	silla(Vector3(-13.9, 0, 20.0), 90.0, Color(0.25, 0.1, 0.08))
 	lampara_escritorio(self, Vector3(-15.4, 0.76, 18.95), 0.7)
 	var oro := u.gold()
@@ -58,7 +59,7 @@ func _escritorio_principal() -> void:
 	c_txt += "[b]Edad:[/b] 44 años\n"
 	c_txt += "[b]Acceso:[/b] Nivel 3 (todas las salas)\n\n"
 	c_txt += "[i]Detrás de la credencial, con lápiz: «Si la reliquia despierta, no la mires directo. Usa un espejo.»[/i]"
-	nota(cred, "Examinar credencial", "Credencial de la Dra. Torres", c_txt, "credencial", "", cred)
+	nota(cred, "Examinar credencial", "Credencial de la Dra. Torres", c_txt, "credencial", "", cred, Callable(), 3.0, Vector3.ZERO, false)
 
 	# Diario #1
 	var diario := hoja_papel(self, Vector3(-14.7, 0.775, 20.7), -15.0, Vector2(0.22, 0.3))
@@ -115,7 +116,7 @@ func _pizarra() -> void:
 	t += "[b]PEDESTAL DE SELLADO[/b]: Sala Egipcia, frente al gran Anubis.\n"
 	t += "[i]Hora límite: antes de las 06:00, cuando se desbloquean las puertas.[/i]"
 	var obj := u.node3d(self, "Pizarra_Objetivo", Vector3(-12.2, 1.4, Z0 + 0.6))
-	nota(obj, "Leer pizarra", "Pizarra", t, "papel")
+	nota(obj, "Leer pizarra", "Pizarra", t, "papel", "", null, Callable(), 3.0, Vector3.ZERO, false)
 
 
 func _estantes_y_extras() -> void:
@@ -144,7 +145,8 @@ func _estantes_y_extras() -> void:
 
 func _escritorio_lateral() -> void:
 	# Escritorio lateral con la tarjeta dorada (la de la escena 2 del storyboard)
-	escritorio(Vector3(-10.5, 0, 22.65), 180.0, 1.4, 0.6, 0.75)
+	var escritorio_lateral := escritorio(Vector3(-10.5, 0, 22.65), 180.0, 1.4, 0.6, 0.75)
+	escritorio_lateral.name = "EscritorioLateral"
 	lampara_escritorio(self, Vector3(-9.95, 0.75, 22.75), 0.5)
 	var tarjeta := u.node3d(self, "TarjetaDorada", Vector3(-10.7, 0.765, 22.55), 15.0)
 	var oro_t := u.mat(Color(0.9, 0.7, 0.2), 0.3, 0.8, Color(0.8, 0.55, 0.1), 0.6)

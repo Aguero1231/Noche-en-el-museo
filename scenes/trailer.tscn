@@ -69,4 +69,4 @@ offset_top = 18.0
 offset_right = -24.0
 offset_bottom = 54.0
 theme_override_colors/font_color = Color(0.88, 0.82, 0.69, 1)
-text = "PULSA CUALQUIER TECLA PARA OMITIR"
+text = "ESPACIO · ENTER · ESC PARA OMITIR"

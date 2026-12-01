@@ -31,6 +31,8 @@ const REST_A := 26.7              # sala de restauracion (pared oeste)
 const REST_B := 28.3
 const ESC_A := -7.875             # escalera de servicio, alineada con el primer tramo
 const ESC_B := -6.075             # hueco de 1.8 m centrado en el carril de subida
+const EMERG_A := 4.4
+const EMERG_B := 6.0
 
 var _cuenta: Label3D
 var _luz_emergencia: OmniLight3D
@@ -49,7 +51,7 @@ func build() -> void:
 		u.box(self, Vector3(0, H - 0.25, z), Vector3(19.0, 0.45, 0.5), u.wood())
 
 	# ---- paredes con sus huecos (la pared norte es la de la Sala Egipcia, con el arco)
-	wall_x(30.5, -9.5, 9.5, T, TOP, piedra, [{"a": ESC_A, "b": ESC_B, "h": 2.5}])
+	wall_x(30.5, -9.5, 9.5, T, TOP, piedra, [{"a": ESC_A, "b": ESC_B, "h": 2.5}, {"a": EMERG_A, "b": EMERG_B, "h": 2.4}])
 	wall_z(-9.25, Z0, 30.75, T, TOP, piedra, [
 		{"a": ELENA_A, "b": ELENA_B, "h": 2.4},
 		{"a": REST_A, "b": REST_B, "h": 2.8},
@@ -61,7 +63,7 @@ func build() -> void:
 
 	# ---- decoracion de paredes: zocalo de madera, liston dorado y banda de jeroglificos
 	zocalo_x(Z0, 1.0, X0, X1, [{"a": -ARCH_HALF, "b": ARCH_HALF}])
-	zocalo_x(30.25, -1.0, X0, X1, [{"a": ESC_A - 0.1, "b": ESC_B + 0.1}])
+	zocalo_x(30.25, -1.0, X0, X1, [{"a": ESC_A - 0.1, "b": ESC_B + 0.1}, {"a": EMERG_A - 0.15, "b": EMERG_B + 0.15}])
 	zocalo_z(-9.0, 1.0, Z0, 30.25, [{"a": ELENA_A - 0.1, "b": ELENA_B + 0.1}, {"a": REST_A - 0.1, "b": REST_B + 0.1}])
 	zocalo_z(9.0, -1.0, Z0, 30.25, [
 		{"a": OFICINA_Z - 0.83, "b": OFICINA_Z + 0.83},
@@ -116,6 +118,12 @@ func _marcos_y_letreros() -> void:
 	# Oficina de seguridad (pared este)
 	_marco(Vector3(9.0, 0, OFICINA_Z), OFICINA_W, 2.3, -90.0)
 	_letrero("SEGURIDAD", Vector3(8.94, 2.75, OFICINA_Z), -90.0, 1.7)
+	# Salida de emergencia a la escalera que comunica los pisos y el sótano.
+	_marco(Vector3((EMERG_A + EMERG_B) / 2.0, 0, 30.25), EMERG_B - EMERG_A + 0.1, 2.4, 180.0)
+	_letrero("SALIDA DE EMERGENCIA", Vector3((EMERG_A + EMERG_B) / 2.0, 2.85, 30.19), 180.0, 2.6)
+	var verde := u.mat(Color(0.05, 0.3, 0.12), 0.5, 0.0, Color(0.15, 1.0, 0.4), 1.4)
+	u.box(self, Vector3((EMERG_A + EMERG_B) / 2.0, 3.35, 30.21), Vector3(0.7, 0.24, 0.06), verde)
+	u.text3d(self, "SALIDA", Vector3((EMERG_A + EMERG_B) / 2.0, 3.35, 30.175), 180.0, 34, Color(0.9, 1.0, 0.92), 0.0035)
 	# Sala de control (pared este)
 	_marco(Vector3(9.0, 0, (CONTROL_A + CONTROL_B) / 2.0), CONTROL_B - CONTROL_A, 2.8, -90.0)
 	_letrero("SALA DE CONTROL", Vector3(8.94, 3.25, (CONTROL_A + CONTROL_B) / 2.0), -90.0, 2.4)
@@ -168,11 +176,11 @@ func _puertas_internas() -> void:
 	var hoja := u.mat(Color(0.22, 0.14, 0.09), 0.6, 0.2)
 	var metal := u.mat(Color(0.20, 0.21, 0.23), 0.5, 0.6)
 
-	# Oficina de la Dra. Torres: candado de 4 digitos (la fecha de hoy: 13 de octubre -> 1310)
+	# Oficina de la Dra. Torres: combinación de cuatro dígitos, distinta cada turno.
 	var d1 := crear_puerta("PuertaElena", Vector3(-9.25, 0, ELENA_A), -90.0, ELENA_B - ELENA_A, 2.4, -90.0, hoja, "candado", {
 		"codigo": "1310",
 		"titulo": "CANDADO - OFICINA DRA. TORRES",
-		"pista": "Combinación de cuatro dígitos. Roberto dijo: «la fecha de hoy, día y mes».",
+		"pista": "El código de este turno está escrito en la carta de Roberto, en la oficina de seguridad.",
 		"al_abrir": Callable(self, "_abrio_elena"),
 	})
 	u.box(self, Vector3(-9.2, 1.0, ELENA_A + 0.15), Vector3(0.14, 0.16, 0.1), u.metal(Color(0.7, 0.55, 0.2)))
@@ -260,7 +268,7 @@ func _recepcion() -> void:
 	texto += "Vie 13/10  23:55 · Roberto C. · Fin de turno. Sale\n\n"
 	texto += "Salida de la Dra. Torres: ________ [i](sin registro)[/i]\n\n"
 	texto += "[i]Nota al margen, letra de Roberto: «Alex, después de las 00:00 no dejes entrar a nadie.»[/i]"
-	nota(libro, "Leer libro de registro", "Libro de visitas", texto, "papel", "", libro)
+	nota(libro, "Leer libro de registro", "Libro de visitas", texto, "papel", "", libro, Callable(), 3.0, Vector3.ZERO, false)
 
 	# Pilas AA sobre el mostrador (recargan la linterna)
 	for x in [0.55, 1.3]:
@@ -270,7 +278,7 @@ func _recepcion() -> void:
 	silla(Vector3(-5.0, 0, 23.9), 180.0, Color(0.15, 0.17, 0.25))
 
 	# Directorio del museo (pared sur, a la derecha de las puertas)
-	var dir := u.node3d(self, "Directorio", Vector3(5.2, 0, 30.12))
+	var dir := u.node3d(self, "Directorio", Vector3(7.3, 0, 30.12))
 	u.box(dir, Vector3(0, 1.6, 0), Vector3(1.6, 1.1, 0.06), u.dark())
 	var papel := u.box(dir, Vector3(0, 1.6, -0.035), Vector3(1.4, 0.9, 0.01), u.mat(Color(0.82, 0.76, 0.58), 0.9))
 	papel.rotation_degrees.y = 180.0
@@ -279,9 +287,10 @@ func _recepcion() -> void:
 	cuerpo += "[b]PLANTA BAJA[/b]   Vestíbulo · Sala Egipcia · Seguridad · Sala de Control · Oficinas · Restauración\n\n"
 	cuerpo += "[b]PISO 2[/b]   Galería Medieval · Armería\n\n"
 	cuerpo += "[b]PISO 3[/b]   Pabellón de Paleontología y Antigüedades · Bóveda de Contención\n\n"
-	cuerpo += "Escalera de servicio junto a la entrada: acceso con tarjeta.\nHorario: martes a domingo, 9:00 a 18:00."
-	var dobj := u.node3d(self, "Directorio_Objetivo", Vector3(5.2, 1.5, 29.7))
-	nota(dobj, "Leer directorio", "Directorio del museo", cuerpo, "papel")
+	cuerpo += "[b]SÓTANO[/b]   Área técnica - sin acceso al público\n\n"
+	cuerpo += "Escalera de servicio junto a la entrada: acceso con tarjeta.\nSalida de emergencia a la derecha de las puertas principales.\nHorario: martes a domingo, 9:00 a 18:00."
+	var dobj := u.node3d(self, "Directorio_Objetivo", Vector3(7.3, 1.5, 29.7))
+	nota(dobj, "Leer directorio", "Directorio del museo", cuerpo, "papel", "", null, Callable(), 3.0, Vector3.ZERO, false)
 
 
 func _mobiliario() -> void:

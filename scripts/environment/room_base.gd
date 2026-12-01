@@ -160,10 +160,11 @@ func reg(nodo: Node3D, tipo: String, texto: String, datos: Dictionary = {}, alca
 
 
 ## Carta / diario / pantalla que se lee al interactuar.
-func nota(nodo: Node3D, prompt: String, titulo: String, cuerpo: String, estilo: String = "papel", firma: String = "", resaltar: Node = null, al_leer: Callable = Callable(), alcance: float = 3.0, offset: Vector3 = Vector3.ZERO) -> Dictionary:
+func nota(nodo: Node3D, prompt: String, titulo: String, cuerpo: String, estilo: String = "papel", firma: String = "", resaltar: Node = null, al_leer: Callable = Callable(), alcance: float = 3.0, offset: Vector3 = Vector3.ZERO, consumible: bool = true) -> Dictionary:
 	var datos: Dictionary = {
 		"nota": {"titulo": titulo, "texto": cuerpo, "estilo": estilo, "firma": firma},
 		"al_leer": al_leer,
+		"consumible": consumible and estilo in ["papel", "credencial"],
 	}
 	return reg(nodo, "nota", prompt, datos, alcance, offset, resaltar)
 
@@ -175,7 +176,11 @@ func pickup(nodo: Node3D, prompt: String, item: String, mensaje: String, cantida
 
 
 func examinar(nodo: Node3D, prompt: String, mensaje: String, resaltar: Node = null, offset: Vector3 = Vector3.ZERO) -> Dictionary:
-	return reg(nodo, "examinar", prompt, {"mensaje": mensaje}, 3.0, offset, resaltar)
+	var datos := {"mensaje": mensaje}
+	if nodo.is_in_group("enemigos"):
+		datos["enemy_name"] = String(nodo.name)
+		datos["enemy_type"] = String(nodo.get("tipo"))
+	return reg(nodo, "examinar", prompt, datos, 3.0, offset, resaltar)
 
 
 func interactuar(it: Dictionary) -> void:
@@ -221,6 +226,9 @@ func _recoger(it: Dictionary) -> void:
 ## (0 = hacia +x, -90 = hacia +z), abre_deg = cuanto gira al abrirse.
 ## bloqueo: "" (libre), "candado" (codigo), "tarjeta" (item_req), "sellada" (nunca abre).
 func crear_puerta(nombre: String, pos: Vector3, rot_y: float, ancho: float, alto: float, abre_deg: float, mat_hoja: Material, bloqueo: String = "", datos: Dictionary = {}) -> Dictionary:
+	if bloqueo == "candado" and (nombre == "PuertaElena" or nombre == "ReJaArmeria"):
+		var codigo_base := String(datos.get("codigo", "0000"))
+		datos["codigo"] = estado.codigo_aleatorio(nombre, codigo_base.length())
 	var bis := u.node3d(self, nombre, pos, rot_y)
 	var hoja_w := ancho - 0.04
 	u.box(bis, Vector3(ancho / 2.0, alto / 2.0, 0), Vector3(hoja_w, alto - 0.04, 0.07), mat_hoja, true, Vector3.ZERO, "Hoja")

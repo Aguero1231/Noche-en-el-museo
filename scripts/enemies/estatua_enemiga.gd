@@ -72,10 +72,11 @@ func _ready() -> void:
 	if get_node_or_null("CollisionShape3D") == null:
 		var cs := CollisionShape3D.new()
 		var cap := CapsuleShape3D.new()
-		cap.radius = 0.45
-		cap.height = 1.9
+		var alto := 2.45 if tipo == "ANPUT" else 3.6 if tipo == "ANUBIS" else 1.9
+		cap.radius = 0.5 if tipo == "ANPUT" else 0.78 if tipo == "ANUBIS" else 0.45
+		cap.height = alto
 		cs.shape = cap
-		cs.position = Vector3(0, 0.95, 0)
+		cs.position = Vector3(0, alto * 0.5, 0)
 		add_child(cs)
 	if bloquea:
 		# Cuerpo solido para el jugador (no se puede atravesar una estatua).
@@ -83,9 +84,11 @@ func _ready() -> void:
 		b.name = "Bloqueo"
 		var bs := CollisionShape3D.new()
 		var caja := BoxShape3D.new()
-		caja.size = Vector3(0.75, 1.9, 0.75)
+		var alto_bloqueo := 2.45 if tipo == "ANPUT" else 3.6 if tipo == "ANUBIS" else 1.9
+		var ancho_bloqueo := 0.95 if tipo == "ANPUT" else 1.35 if tipo == "ANUBIS" else 0.75
+		caja.size = Vector3(ancho_bloqueo, alto_bloqueo, ancho_bloqueo)
 		bs.shape = caja
-		bs.position = Vector3(0, 0.95, 0)
+		bs.position = Vector3(0, alto_bloqueo * 0.5, 0)
 		b.add_child(bs)
 		add_child(b)
 		rid_bloqueo = b.get_rid()
@@ -97,6 +100,12 @@ func _buscar_visual() -> void:
 	_visual = get_node_or_null("Visual") as Node3D
 	if _visual:
 		_cabeza = _visual.find_child("Cabeza", true, false) as Node3D
+		if _cabeza == null:
+			for pieza in _visual.find_children("*", "GeometryInstance3D", true, false):
+				var nombre := String(pieza.name).to_lower()
+				if nombre.contains("cabeza") or nombre.contains("cráneo"):
+					_cabeza = pieza as Node3D
+					break
 		_ojos = _visual.get_meta("ojos", []) as Array
 
 
@@ -123,12 +132,22 @@ func atraer(pos: Vector3, segundos: float) -> void:
 func _physics_process(delta: float) -> void:
 	_t += delta
 	_animar(delta)
-	if not activa or fijada:
+	if fijada:
 		return
 	if _jugador == null:
 		_jugador = get_tree().get_first_node_in_group("jugador") as CharacterBody3D
 		if _jugador == null:
 			return
+	if not activa:
+		# Enemigos de zonas nuevas también despiertan por proximidad. Así no dependen
+		# únicamente de que un Area3D haya detectado el cruce exacto de su umbral.
+		if not bool(get_meta("activar_por_cercania", false)):
+			return
+		var jugador_pos := _jugador.global_position
+		var distancia_horizontal := Vector2(jugador_pos.x - global_position.x, jugador_pos.z - global_position.z).length()
+		if absf(jugador_pos.y - global_position.y) > 3.5 or not region.has_point(Vector2(jugador_pos.x, jugador_pos.z)) or distancia_horizontal > float(get_meta("distancia_activacion", 11.0)):
+			return
+		activa = true
 	_t_aviso = maxf(0.0, _t_aviso - delta)
 	_senuelo_t = maxf(0.0, _senuelo_t - delta)
 
@@ -174,7 +193,15 @@ func _physics_process(delta: float) -> void:
 		en_movimiento = false
 		return
 	dir = dir.normalized()
-	velocity = dir * velocidad * multiplicador
+	var factor_dificultad := 1.0
+	match String(Engine.get_meta("game_difficulty", "normal")):
+		"facil":
+			factor_dificultad = 0.75
+		"dificil":
+			factor_dificultad = 1.35
+		"extrema":
+			factor_dificultad = 1.75
+	velocity = dir * velocidad * multiplicador * factor_dificultad
 	move_and_slide()
 	en_movimiento = true
 	rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 5.0 * delta)

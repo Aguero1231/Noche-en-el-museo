@@ -6,8 +6,8 @@ signal golpe_por_varilla
 signal inicio_descarga
 signal derrotado
 
-const VEL_VARILLA := 8.5
-const VIDA_VARILLA := 3.4
+const VEL_VARILLA := 9.2
+const VIDA_VARILLA := 4.0
 
 var _espera_ataque := 2.8
 var _varillas_pendientes := 0
@@ -32,7 +32,13 @@ func activar_encuentro() -> void:
 	var bloqueo := get_node_or_null("Bloqueo") as StaticBody3D
 	if bloqueo:
 		bloqueo.collision_layer = 1
-	_espera_ataque = 2.8
+	match String(Engine.get_meta("game_difficulty", "normal")):
+		"facil":
+			_espera_ataque = 3.8
+		"extrema":
+			_espera_ataque = 1.4
+		_:
+			_espera_ataque = 2.1
 
 
 func _physics_process(delta: float) -> void:
@@ -45,13 +51,21 @@ func _physics_process(delta: float) -> void:
 		if _retraso_varilla <= 0.0:
 			_lanzar_varilla(_varillas_pendientes)
 			_varillas_pendientes -= 1
-			_retraso_varilla = 0.34
+			_retraso_varilla = 0.28
 		return
 	_espera_ataque -= delta
 	if _espera_ataque <= 0.0 and global_position.distance_to(_jugador.global_position) < 22.0:
-		_espera_ataque = 4.8
-		_varillas_pendientes = 3
-		_retraso_varilla = 0.55
+		match String(Engine.get_meta("game_difficulty", "normal")):
+			"facil":
+				_espera_ataque = 5.2
+				_varillas_pendientes = 3
+			"extrema":
+				_espera_ataque = 2.7
+				_varillas_pendientes = 5
+			_:
+				_espera_ataque = 3.9
+				_varillas_pendientes = 4
+		_retraso_varilla = 0.42
 		inicio_descarga.emit()
 
 
@@ -62,16 +76,11 @@ func _lanzar_varilla(indice: int) -> void:
 	var direccion := (_jugador.global_position + Vector3(0.0, 1.0, 0.0) - origen).normalized()
 	var lateral := global_transform.basis.x * (float(indice - 1) * 0.09)
 	direccion = (direccion + lateral).normalized()
-	var vara := Area3D.new()
+	# La varilla solo necesita una malla: el impacto se comprueba como segmento contra
+	# el jugador en _actualizar_varillas(), evitando que la colision del propio jefe
+	# destruya el proyectil al salir de su cuerpo.
+	var vara := Node3D.new()
 	vara.name = "VaraDeAnubis"
-	vara.collision_layer = 0
-	vara.collision_mask = 1
-	vara.monitoring = true
-	var forma := CollisionShape3D.new()
-	var esfera := SphereShape3D.new()
-	esfera.radius = 0.17
-	forma.shape = esfera
-	vara.add_child(forma)
 	var malla := MeshInstance3D.new()
 	var caja := BoxMesh.new()
 	caja.size = Vector3(0.10, 0.10, 1.0)
@@ -85,32 +94,40 @@ func _lanzar_varilla(indice: int) -> void:
 	metal.emission_energy_multiplier = 1.2
 	malla.material_override = metal
 	vara.add_child(malla)
-	var bloqueo := get_node_or_null("Bloqueo") as StaticBody3D
-	if bloqueo:
-		vara.add_collision_exception_with(bloqueo)
-	vara.body_entered.connect(_al_chocar_varilla.bind(vara))
 	get_tree().current_scene.add_child(vara)
 	vara.global_position = origen
 	vara.look_at(origen + direccion, Vector3.UP)
 	_varillas.append({"nodo": vara, "direccion": direccion, "vida": VIDA_VARILLA})
 
 
-func _al_chocar_varilla(cuerpo: Node3D, vara: Area3D) -> void:
-	if cuerpo.is_in_group("jugador"):
-		golpe_por_varilla.emit()
-	if is_instance_valid(vara):
-		vara.queue_free()
-
-
 func _actualizar_varillas(delta: float) -> void:
 	for i in range(_varillas.size() - 1, -1, -1):
 		var dato: Dictionary = _varillas[i]
-		var vara := dato["nodo"] as Area3D
+		var vara := dato["nodo"] as Node3D
 		if not is_instance_valid(vara):
 			_varillas.remove_at(i)
 			continue
 		var direccion: Vector3 = dato["direccion"]
-		vara.global_position += direccion * VEL_VARILLA * delta
+		var inicio := vara.global_position
+		var factor_velocidad := 1.0
+		match String(Engine.get_meta("game_difficulty", "normal")):
+			"facil":
+				factor_velocidad = 0.8
+			"extrema":
+				factor_velocidad = 1.35
+		var fin := inicio + direccion * VEL_VARILLA * factor_velocidad * delta
+		# Comprueba el tramo recorrido completo para que una varilla rápida no atraviese al jugador.
+		if is_instance_valid(_jugador):
+			var objetivo := _jugador.global_position + Vector3(0.0, 1.0, 0.0)
+			var segmento := fin - inicio
+			var t := clampf((objetivo - inicio).dot(segmento) / maxf(segmento.length_squared(), 0.0001), 0.0, 1.0)
+			var punto_cercano := inicio + segmento * t
+			if punto_cercano.distance_squared_to(objetivo) <= 0.36:
+				golpe_por_varilla.emit()
+				vara.queue_free()
+				_varillas.remove_at(i)
+				continue
+		vara.global_position = fin
 		dato["vida"] = float(dato["vida"]) - delta
 		if float(dato["vida"]) <= 0.0:
 			vara.queue_free()
@@ -129,7 +146,7 @@ func cerrar_encuentro() -> void:
 		bloqueo.collision_layer = 0
 	velocity = Vector3.ZERO
 	for dato in _varillas:
-		var vara := dato["nodo"] as Area3D
+		var vara := dato["nodo"] as Node3D
 		if is_instance_valid(vara):
 			vara.queue_free()
 	_varillas.clear()

@@ -24,6 +24,7 @@ default_bus_layout="res://default_bus_layout.tres"
 
 Settings="*res://scripts/settings.gd"
 Sfx="*res://scripts/audio/sfx.gd"
+ControllerInput="*res://scripts/controller_input.gd"
 
 [display]
 

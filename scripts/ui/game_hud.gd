@@ -11,6 +11,11 @@ var _objetivo_titulo: Label
 var _progreso: Label
 var _barra_bateria: ProgressBar
 var _barra_energia: ProgressBar
+var _panel_salud: PanelContainer
+var _barra_salud: ProgressBar
+var _valor_salud: Label
+var _relleno_salud: StyleBoxFlat
+var _mostrar_salud := false
 var _valor_bateria: Label
 var _valor_energia: Label
 var _relleno_bateria: StyleBoxFlat
@@ -23,18 +28,24 @@ var _radio_titulo: Label
 var _radio_contenedor: Control
 var _tween_radio: Tween
 var _ayuda: Label
+var _prompt_raw := ""
 var _reloj: Label
+var _fecha: Label
+var _panel_recursos: PanelContainer
+var _tarjeta_objetivo: PanelContainer
 var _peligro: ColorRect
 var _espejo: Control
 var _espejo_vista: TextureRect
-var _elementos_hud: Array[CanvasItem] = []
 var _filtro_trailer: ColorRect
-var _modo_trailer := false
 
 
 func _ready() -> void:
 	layer = 5
 	_construir()
+	Settings.changed.connect(_on_settings_changed)
+	ControllerInput.input_device_changed.connect(_on_input_device_changed)
+	aplicar_opciones_hud()
+	_actualizar_ayuda_controles()
 	var ayuda_tween := create_tween()
 	ayuda_tween.tween_interval(14.0)
 	ayuda_tween.tween_property(_ayuda, "modulate:a", 0.0, 0.7)
@@ -44,16 +55,39 @@ func _ready() -> void:
 
 ## Texto que aparece junto al objeto con el que se puede interactuar ("" lo oculta).
 func set_prompt(texto: String) -> void:
-	_prompt.text = texto
-	_prompt.visible = texto != ""
+	_prompt_raw = texto.trim_prefix("[E]  ").trim_prefix("[E] ")
+	_actualizar_prompt()
+
+
+func _actualizar_prompt() -> void:
+	_prompt.text = "%s  %s" % [ControllerInput.prompt_for_action(&"game_interact", "E"), _prompt_raw] if _prompt_raw != "" else ""
+	_prompt.visible = Settings.hud_show_prompts and _prompt_raw != ""
+
+
+func _actualizar_ayuda_controles() -> void:
+	if not is_instance_valid(_ayuda):
+		return
+	if ControllerInput.using_gamepad:
+		var correr := "CORRER (TOGGLE)" if Settings.sprint_toggle else "CORRER (MANTENER)"
+		_ayuda.text = "STICK IZQ. MOVER · STICK DER. MIRAR · %s %s · %s USAR · %s LUZ · %s ESPEJO · %s SEÑUELO" % [ControllerInput.active_button_label(ControllerInput.get_button_binding(&"game_sprint")), correr, ControllerInput.active_button_label(ControllerInput.get_button_binding(&"game_interact")), ControllerInput.active_button_label(ControllerInput.get_button_binding(&"game_flashlight")), ControllerInput.active_button_label(ControllerInput.get_button_binding(&"game_mirror")), ControllerInput.active_button_label(ControllerInput.get_button_binding(&"game_decoy"))]
+	else:
+		var correr := "CORRER (TOGGLE)" if Settings.sprint_toggle else "CORRER (MANTENER)"
+		_ayuda.text = "%s %s · %s USAR · %s LINTERNA · %s ESPEJO · %s SEÑUELO · %s PAUSA" % [ControllerInput.key_label(&"game_sprint"), correr, ControllerInput.key_label(&"game_interact"), ControllerInput.key_label(&"game_flashlight"), ControllerInput.key_label(&"game_mirror"), ControllerInput.key_label(&"game_decoy"), ControllerInput.key_label(&"game_pause")]
+	_ayuda.visible = Settings.hud_show_controls
+
+
+func _on_input_device_changed(_using_gamepad: bool) -> void:
+	_actualizar_prompt()
+	_actualizar_ayuda_controles()
 
 
 ## Mensaje temporal abajo al centro (se desvanece solo).
 func show_message(texto: String) -> void:
-	if _modo_trailer:
+	if not Settings.hud_show_notifications:
 		return
 	_mensaje.text = texto
 	_mensaje.modulate.a = 1.0
+	_mensaje.show()
 	if _tween and _tween.is_valid():
 		_tween.kill()
 	_tween = create_tween()
@@ -103,28 +137,30 @@ func set_reloj(texto: String) -> void:
 
 ## 0.0 - 1.0: borde rojo que late cuando una estatua se acerca.
 func set_peligro(v: float) -> void:
-	if _modo_trailer:
-		_peligro.visible = false
-		return
 	_peligro.color.a = clampf(v, 0.0, 1.0) * 0.55
 	_peligro.visible = v > 0.02
 
 
-## Oculta los elementos de juego para capturar escenas; los subtítulos de radio se conservan.
-func set_modo_trailer(activo: bool) -> void:
-	_modo_trailer = activo
-	for elemento in _elementos_hud:
-		elemento.visible = not activo
-	_espejo.visible = false
-	if activo:
-		_peligro.visible = false
-	_filtro_trailer.visible = activo
-	_radio_titulo.visible = not activo
-	_radio.add_theme_font_size_override("font_size", 20 if activo else 17)
-	_radio_contenedor.offset_left = -520 if activo else -460
-	_radio_contenedor.offset_right = 520 if activo else 460
-	_radio_contenedor.offset_top = -150 if activo else -210
-	_radio_contenedor.offset_bottom = -74 if activo else -126
+## Aplica las preferencias individuales del HUD; los diálogos por radio no se ocultan.
+func aplicar_opciones_hud() -> void:
+	_panel_recursos.visible = Settings.hud_show_resources
+	_panel_salud.visible = _mostrar_salud
+	_tarjeta_objetivo.visible = Settings.hud_show_objective
+	_reloj.visible = Settings.hud_show_clock
+	_fecha.visible = Settings.hud_show_clock
+	_ayuda.visible = Settings.hud_show_controls
+	_prompt.visible = Settings.hud_show_prompts and _prompt.text != ""
+	_filtro_trailer.visible = Settings.hud_filter
+	if not Settings.hud_show_notifications:
+		_mensaje.hide()
+		_mensaje.modulate.a = 0.0
+		if _tween and _tween.is_valid():
+			_tween.kill()
+
+
+func _on_settings_changed(key: String) -> void:
+	if key.begins_with("hud_"):
+		aplicar_opciones_hud()
 
 
 ## Espejo de inspeccion: muestra la vista de atras (volteada como un espejo de verdad).
@@ -147,8 +183,8 @@ func set_bateria(valor: float) -> void:
 		_valor_bateria.add_theme_color_override("font_color", Color(1.0, 0.43, 0.34) if baja else Color(1.0, 0.89, 0.64))
 
 
-func set_energia(valor: float) -> void:
-	var energia := clampf(valor, 0.0, 100.0)
+func set_energia(valor: float, maximo: float = 100.0) -> void:
+	var energia := clampf(valor / maxf(maximo, 1.0) * 100.0, 0.0, 100.0)
 	_barra_energia.value = energia
 	var texto := "%02d%%" % roundi(energia)
 	if _valor_energia.text != texto:
@@ -158,6 +194,15 @@ func set_energia(valor: float) -> void:
 		_energia_baja = baja
 		_relleno_energia.bg_color = Color(0.95, 0.48, 0.22) if baja else Color(0.28, 0.78, 0.69)
 		_valor_energia.add_theme_color_override("font_color", Color(1.0, 0.57, 0.32) if baja else Color(0.66, 0.96, 0.88))
+
+
+func set_salud(valor: float, maximo: float = 100.0, mostrar: bool = true) -> void:
+	var porcentaje := clampf(valor / maxf(maximo, 1.0) * 100.0, 0.0, 100.0)
+	_barra_salud.value = porcentaje
+	_valor_salud.text = "%d%%" % roundi(porcentaje)
+	_mostrar_salud = mostrar
+	_panel_salud.visible = mostrar
+	_relleno_salud.bg_color = Color(0.88, 0.16, 0.12) if porcentaje <= 30.0 else Color(0.72, 0.27, 0.22)
 
 
 # ---------------------------------------------------------------- construccion
@@ -353,7 +398,6 @@ func _construir() -> void:
 		_espejo.add_child(linea)
 	_espejo.visible = false
 	raiz.add_child(_espejo)
-	_elementos_hud.append(_espejo)
 
 	# Texto de interaccion, debajo del centro de la pantalla
 	_prompt = _label("", raiz, 20)
@@ -365,7 +409,6 @@ func _construir() -> void:
 	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_prompt.add_theme_color_override("font_color", Color(0.55, 1.0, 0.6))
 	_prompt.hide()
-	_elementos_hud.append(_prompt)
 
 	# Mensajes
 	_mensaje = _label("", raiz, 18)
@@ -378,10 +421,10 @@ func _construir() -> void:
 	_mensaje.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_mensaje.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_mensaje.modulate.a = 0.0
-	_elementos_hud.append(_mensaje)
 
 	# Medidores refinados: cada recurso tiene nombre, porcentaje y una barra delgada.
-	var panel_recursos := PanelContainer.new()
+	_panel_recursos = PanelContainer.new()
+	var panel_recursos := _panel_recursos
 	panel_recursos.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	panel_recursos.offset_left = 18
 	panel_recursos.offset_top = 16
@@ -401,10 +444,25 @@ func _construir() -> void:
 	_valor_energia = energia["valor"] as Label
 	_relleno_energia = energia["relleno"] as StyleBoxFlat
 	raiz.add_child(panel_recursos)
-	_elementos_hud.append(panel_recursos)
+
+	_panel_salud = PanelContainer.new()
+	_panel_salud.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_panel_salud.offset_left = 18
+	_panel_salud.offset_top = 114
+	_panel_salud.offset_right = 222
+	_panel_salud.offset_bottom = 158
+	_panel_salud.add_theme_stylebox_override("panel", _estilo_tarjeta(Color(0.68, 0.18, 0.15)))
+	_panel_salud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fila_salud := _crear_fila_recurso("SALUD", Color(0.82, 0.24, 0.2), _panel_salud)
+	_barra_salud = fila_salud["barra"] as ProgressBar
+	_valor_salud = fila_salud["valor"] as Label
+	_relleno_salud = fila_salud["relleno"] as StyleBoxFlat
+	_panel_salud.visible = false
+	raiz.add_child(_panel_salud)
 
 	# Objetivo compacto con progreso secundario.
-	var tarjeta_objetivo := PanelContainer.new()
+	_tarjeta_objetivo = PanelContainer.new()
+	var tarjeta_objetivo := _tarjeta_objetivo
 	tarjeta_objetivo.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	tarjeta_objetivo.offset_left = 18
 	tarjeta_objetivo.offset_right = 418
@@ -423,7 +481,6 @@ func _construir() -> void:
 	_progreso = _label("", contenido_objetivo, 11)
 	_progreso.add_theme_color_override("font_color", Color(0.7, 0.81, 0.79))
 	raiz.add_child(tarjeta_objetivo)
-	_elementos_hud.append(tarjeta_objetivo)
 
 	# Subtítulo de radio: voz y texto sin panel que tape la escena.
 	_radio_contenedor = Control.new()
@@ -457,23 +514,22 @@ func _construir() -> void:
 	_reloj.offset_top = 18
 	_reloj.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_reloj.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
-	_elementos_hud.append(_reloj)
-	var fecha := _label("VIE 13 OCT 2026", raiz, 13)
+	_fecha = _label("VIE 13 OCT 2026", raiz, 13)
+	var fecha := _fecha
 	fecha.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	fecha.offset_left = -220
 	fecha.offset_right = -24
 	fecha.offset_top = 50
 	fecha.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	fecha.modulate.a = 0.75
-	_elementos_hud.append(fecha)
 
-	# Los controles se muestran al entrar y se desvanecen para despejar la vista.
-	_ayuda = _label("WASD MOVER · SHIFT CORRER · C VISTA · V ESPEJO · E USAR · F LINTERNA · R SEÑUELO", raiz, 12)
+	# Una sola etiqueta de ayuda para evitar una copia fija arriba de la pantalla.
+	_ayuda = _label("", raiz, 11)
 	_ayuda.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_ayuda.offset_left = -610
 	_ayuda.offset_right = -18
 	_ayuda.offset_top = -38
 	_ayuda.offset_bottom = -16
+	_ayuda.visible = Settings.hud_show_controls
 	_ayuda.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_ayuda.modulate.a = 0.58
-	_elementos_hud.append(_ayuda)

@@ -1,5 +1,7 @@
 extends Node3D
 
+signal jefe_iniciado
+
 ## Construye toda la parte visual del museo: suelo de marmol, paredes de piedra,
 ## columnas, claraboyas con luz de luna, vitrinas con reliquias, antorchas,
 ## estatuas, niebla, brillo (glow) y particulas de polvo.
@@ -34,6 +36,13 @@ var _anubis_estatua: Node3D
 var _jefe_anubis: AnubisBoss
 var _cierre_sala: Node3D
 var _hojas_cierre: Array[Node3D] = []
+var _secuencia_vitrinas: Array[int] = []
+var _progreso_vitrinas := 0
+var _vitrinas_jefe: Array[Dictionary] = []
+var _placa_secuencia: Label3D
+var _candado_secuencia: MeshInstance3D
+var _candado_material: StandardMaterial3D
+var _arco_candado: Array[MeshInstance3D] = []
 
 # Luces de antorcha que parpadean: [{light, base, phase, speed}]
 var _flicker: Array = []
@@ -675,7 +684,7 @@ func _build_centerpiece() -> void:
 	_anubis_estatua.position = Vector3(0, 1.0, -14.2)
 	_anubis_estatua.scale = Vector3(1.05, 1.05, 1.05)
 	add_child(_anubis_estatua)
-	_build_anubis(_anubis_estatua)
+	Modelos.anubis(_anubis_estatua, 1.0)
 	# Luces desde el suelo que la iluminan
 	_spot(self, Vector3(-1.9, 0.15, -12.3), Vector3(55, -8, 0), Color(1.0, 0.68, 0.34), 2.8, 9.0, 38.0)
 	_spot(self, Vector3(1.9, 0.15, -12.3), Vector3(55, 8, 0), Color(1.0, 0.68, 0.34), 2.8, 9.0, 38.0)
@@ -759,7 +768,7 @@ func _build_benches() -> void:
 # ---------------------------------------------------------------- enemigos
 
 func _build_enemies() -> void:
-	_make_enemy(Vector3(0, 1.3, -10), "ESTATUA")
+	_make_enemy(Vector3(0, 1.3, -10), "ANPUT")
 	_make_enemy(Vector3(-6, 1.3, 2), "ARMADURA")
 	_make_enemy(Vector3(7, 1.3, 10), "MOMIA")
 	_crear_jefe_anubis()
@@ -778,17 +787,13 @@ func _crear_jefe_anubis() -> void:
 	_jefe_anubis.set_meta("enemy_type", "ANUBIS")
 	var cuerpo := CollisionShape3D.new()
 	var forma := CapsuleShape3D.new()
-	forma.radius = 0.72
-	forma.height = 2.9
+	forma.radius = 0.78
+	forma.height = 3.6
 	cuerpo.shape = forma
-	cuerpo.position.y = 1.45
+	cuerpo.position.y = 1.8
 	_jefe_anubis.add_child(cuerpo)
 	add_child(_jefe_anubis)
-	var visual := Node3D.new()
-	visual.name = "Visual"
-	visual.scale = Vector3(1.22, 1.22, 1.22)
-	_jefe_anubis.add_child(visual)
-	_build_anubis(visual, visual)
+	Modelos.anubis(_jefe_anubis, 1.22)
 
 
 func _make_enemy(pos: Vector3, label: String) -> void:
@@ -804,13 +809,17 @@ func _make_enemy(pos: Vector3, label: String) -> void:
 	match label:
 		"ESTATUA":
 			enemy.velocidad = 1.0
+		"ANPUT":
+			enemy.velocidad = 1.2
 		"MOMIA":
 			enemy.velocidad = 1.5
 		_:
 			enemy.velocidad = 0.0
 	add_child(enemy)
 	var vis: Node3D
-	if label == "ARMADURA":
+	if label == "ANPUT":
+		vis = Modelos.anput(enemy, 1.0)
+	elif label == "ARMADURA":
 		vis = Modelos.armadura(enemy, BuildUtils.new(), Color(0.45, 0.07, 0.09))
 	else:
 		vis = Node3D.new()
@@ -818,13 +827,6 @@ func _make_enemy(pos: Vector3, label: String) -> void:
 		enemy.add_child(vis)
 	_registrar_enemigo(enemy, vis, label)
 	match label:
-		"ESTATUA":
-			_box(vis, Vector3(0, 0.15, 0), Vector3(1.4, 0.3, 1.4), _stone_dark())
-			var s := Node3D.new()
-			s.position = Vector3(0, 0.3, 0)
-			s.scale = Vector3(0.62, 0.62, 0.62)
-			vis.add_child(s)
-			_build_anubis(s, vis)
 		"MOMIA":
 			_build_mummy(vis)
 
@@ -923,7 +925,7 @@ func _registrar_placa(root: Node3D, kind: int) -> void:
 		"[b]MÁSCARA FUNERARIA[/b]\nCartonaje dorado · Periodo Ptolemaico\n\nSu mirada fue pintada para vigilar al difunto durante el viaje al inframundo.\n\n[i]Alex: «Siento que me mira... no, es solo la luz.»[/i]",
 	]
 	var nota_d: Dictionary = {"titulo": titulos[kind], "texto": textos[kind], "estilo": "papel", "firma": ""}
-	registry.registrar(root, self, "nota", "Leer placa de la vitrina", 4.2, Vector3(0, 1.4, 0), {"nota": nota_d}, null)
+	registry.registrar(root, self, "nota", "Leer placa de la vitrina", 4.2, Vector3(0, 1.4, 0), {"nota": nota_d, "consumible": false}, null)
 
 
 func _registrar_enemigo(enemy: Node3D, vis: Node3D, label: String) -> void:
@@ -931,13 +933,13 @@ func _registrar_enemigo(enemy: Node3D, vis: Node3D, label: String) -> void:
 		return
 	var msg := ""
 	match label:
-		"ESTATUA":
-			msg = "Estatua de Anubis, granito gris y oro desgastado. Juraría que ayer miraba hacia el otro lado."
+		"ANPUT":
+			msg = "Anput, guardiana funeraria con forma de chacal. Parece vigilar el paso hacia la cripta."
 		"ARMADURA":
 			msg = "Armadura de placas medievales, vacía. Alex: «Esto no debería estar en la Sala Egipcia...»"
 		"MOMIA":
 			msg = "Una momia vendada. Alex: «Perfecto. Justo lo que necesitaba.»"
-	registry.registrar(enemy, self, "examinar", "Examinar " + label.to_lower(), 4.0, Vector3(0, 1.6, 0), {"mensaje": msg}, vis)
+	registry.registrar(enemy, self, "examinar", "Examinar " + label.to_lower(), 4.0, Vector3(0, 1.6, 0), {"mensaje": msg, "enemy_name": String(enemy.name), "enemy_type": label}, vis)
 
 
 func _build_sealing_altar() -> void:
@@ -951,7 +953,34 @@ func _build_sealing_altar() -> void:
 	_box(a, Vector3(0, 0.58, 0), Vector3(1.2, 0.7, 1.2), _stone())
 	_box(a, Vector3(0, 0.96, 0), Vector3(1.45, 0.1, 1.45), _gold())
 	_cyl(a, Vector3(0, 1.025, 0), 0.12, 0.12, 0.03, _gold())
-	_box(a, Vector3(0, 0.58, 0.62), Vector3(0.7, 0.4, 0.03), _gold())
+	_box(a, Vector3(0, 0.58, 0.62), Vector3(1.08, 0.46, 0.03), _gold())
+	# La secuencia queda escrita en la placa frontal del pedestal durante todo el combate.
+	_box(a, Vector3(0, 0.58, 0.642), Vector3(1.0, 0.38, 0.025), _mat(Color(0.025, 0.035, 0.04), 0.45, 0.35))
+	_placa_secuencia = Label3D.new()
+	_placa_secuencia.name = "SecuenciaVitrinas"
+	_placa_secuencia.text = "1-2-3-4"
+	_placa_secuencia.font_size = 34
+	_placa_secuencia.pixel_size = 0.004
+	_placa_secuencia.position = Vector3(0, 0.69, 0.66)
+	_placa_secuencia.modulate = Color(1.0, 0.82, 0.42)
+	_placa_secuencia.visible = false
+	a.add_child(_placa_secuencia)
+	# Candado rojo bajo la secuencia; cambia a verde cuando se completa el orden.
+	_candado_material = _mat(Color(0.72, 0.035, 0.025), 0.32, 0.25)
+	_candado_material.emission_enabled = true
+	_candado_material.emission = Color(0.8, 0.015, 0.005)
+	_candado_material.emission_energy_multiplier = 0.55
+	_candado_secuencia = _box(a, Vector3(0, 0.405, 0.672), Vector3(0.22, 0.16, 0.045), _candado_material)
+	_candado_secuencia.name = "CandadoSecuencia"
+	var metal_candado := _mat(Color(0.72, 0.67, 0.52), 0.28, 0.8)
+	_arco_candado.clear()
+	_arco_candado.append(_box(a, Vector3(-0.065, 0.515, 0.672), Vector3(0.035, 0.11, 0.035), metal_candado))
+	_arco_candado.append(_box(a, Vector3(0.065, 0.515, 0.672), Vector3(0.035, 0.11, 0.035), metal_candado))
+	_arco_candado.append(_box(a, Vector3(0, 0.57, 0.672), Vector3(0.165, 0.035, 0.035), metal_candado))
+	_actualizar_candado_secuencia(false)
+	_candado_secuencia.visible = false
+	for pieza_arco in _arco_candado:
+		pieza_arco.visible = false
 	for i in 4:
 		var ang := i * PI / 2.0 + PI / 4.0
 		var pos := Vector3(cos(ang) * 0.46, 1.02, sin(ang) * 0.46)
@@ -965,7 +994,7 @@ func _build_sealing_altar() -> void:
 func _usar_altar() -> void:
 	if estado.flag("boss_anubis_activo"):
 		if estado.cantidad("fragmento") < GameState.FRAGMENTOS_TOTALES:
-			estado.mensaje.emit("El sello no puede cerrarse todavía. Recupera los cuatro fragmentos dispersos por la sala.")
+			estado.mensaje.emit("Secuencia de vitrinas: %s. Ábrelas en ese orden y recupera los cuatro fragmentos." % _texto_secuencia_vitrinas())
 			return
 		estado.quitar("fragmento", GameState.FRAGMENTOS_TOTALES)
 		estado.dar("fragmento_colocado", GameState.FRAGMENTOS_TOTALES)
@@ -1033,29 +1062,123 @@ func _iniciar_jefe_anubis() -> void:
 	_jefe_anubis.activar_encuentro()
 	_cerrar_salida_boss()
 	_dispersar_fragmentos()
+	jefe_iniciado.emit()
 	Sfx.tocar("golpe")
-	estado.mensaje.emit("¡Anubis despierta! La salida se selló y el amuleto se dispersó. Recupera las cuatro piezas.")
+	estado.mensaje.emit("¡Anubis despierta! SALIDA SELLADA\nSECUENCIA DE VITRINAS: %s\nÁbrelas en ese orden y recupera las piezas." % _texto_secuencia_vitrinas())
 	estado.radio_una_vez("boss_despierta", "ROBERTO (radio): «¡Alex, el Anubis se movió! La salida quedó sellada. Recupera los cuatro fragmentos y vuelve al pedestal.»")
 
 
 func _dispersar_fragmentos() -> void:
-	var posiciones := [Vector3(-11.0, 0.22, -9.0), Vector3(11.0, 0.22, -9.0), Vector3(-11.0, 0.22, 9.0), Vector3(11.0, 0.22, 9.0)]
+	_secuencia_vitrinas = [1, 2, 3, 4]
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	_secuencia_vitrinas.shuffle()
+	_progreso_vitrinas = 0
+	estado.guardar_secuencia_vitrinas(_texto_secuencia_vitrinas())
+	if is_instance_valid(_placa_secuencia):
+		_placa_secuencia.text = _texto_secuencia_vitrinas()
+		_placa_secuencia.visible = true
+	_actualizar_candado_secuencia(false)
+	_candado_secuencia.visible = true
+	for pieza_arco in _arco_candado:
+		pieza_arco.visible = true
+	for dato in _vitrinas_jefe:
+		var raiz_antigua: Node3D = dato.get("raiz") as Node3D
+		if is_instance_valid(raiz_antigua):
+			raiz_antigua.queue_free()
+	_vitrinas_jefe.clear()
+	var posiciones := [Vector3(-10.8, 0.0, -3.7), Vector3(10.8, 0.0, -3.7), Vector3(-10.8, 0.0, 7.2), Vector3(10.8, 0.0, 7.2)]
 	var tonos := [Color(0.18, 0.75, 1.0), Color(1.0, 0.42, 0.12), Color(0.3, 1.0, 0.54), Color(0.82, 0.48, 1.0)]
 	for i in GameState.FRAGMENTOS_TOTALES:
-		var pos: Vector3 = posiciones[i]
+		var numero := i + 1
+		var vitrina := Node3D.new()
+		vitrina.name = "VitrinaSellada%d" % numero
+		vitrina.position = posiciones[i]
+		add_child(vitrina)
+		_collider(vitrina.position + Vector3(0, 0.55, 0), Vector3(1.5, 1.1, 1.25))
+		_box(vitrina, Vector3(0, 0.48, 0), Vector3(1.42, 0.12, 1.18), _stone_dark())
+		_box(vitrina, Vector3(0, 0.9, 0), Vector3(1.16, 0.7, 0.92), _mat(Color(0.22, 0.12, 0.055), 0.6, 0.35))
+		var vidrio := _mat(Color(0.4, 0.57, 0.68, 0.16), 0.16, 0.15)
+		vidrio.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var cristal := _box(vitrina, Vector3(0, 1.33, 0), Vector3(1.08, 0.72, 0.86), vidrio)
+		var metal := _gold()
+		for lado in [-1.0, 1.0]:
+			_box(vitrina, Vector3(float(lado) * 0.57, 1.32, 0), Vector3(0.055, 0.8, 0.92), metal)
+		var placa := Label3D.new()
+		placa.name = "NumeroVitrina"
+		placa.text = "VITRINA %02d" % numero
+		placa.font_size = 48
+		placa.pixel_size = 0.006
+		placa.position = Vector3(0, 1.95, 0.47)
+		placa.modulate = Color(1.0, 0.82, 0.42)
+		vitrina.add_child(placa)
 		var fragmento := Node3D.new()
-		fragmento.name = "FragmentoDisperso%d" % (i + 1)
-		fragmento.position = pos
-		add_child(fragmento)
+		fragmento.name = "FragmentoVitrina%d" % numero
+		fragmento.position = Vector3(0, 1.0, 0)
+		vitrina.add_child(fragmento)
 		var tono: Color = tonos[i]
 		var pieza := _mat(tono.darkened(0.55), 0.3, 0.45)
 		pieza.emission_enabled = true
 		pieza.emission = tono
 		pieza.emission_energy_multiplier = 1.7
-		_box(fragmento, Vector3.ZERO, Vector3(0.32, 0.09, 0.20), pieza, Vector3(0, 12.0 * i, 18.0 - i * 9.0))
+		_box(fragmento, Vector3(0, 0.0, 0), Vector3(0.32, 0.09, 0.20), pieza, Vector3(0, 12.0 * i, 18.0 - i * 9.0))
 		_box(fragmento, Vector3(0.04, 0.045, 0.01), Vector3(0.08, 0.025, 0.24), _gold(), Vector3(0, -20.0 * i, -12.0))
+		var pickup := registry.registrar(fragmento, self, "recoger", "Recuperar fragmento de la vitrina %02d" % numero, 3.0, Vector3(0, 0.25, 0), {"item": "fragmento", "mensaje": "Recuperaste una pieza del amuleto. Vuelve al pedestal."}, fragmento) if registry else {}
+		pickup["activo"] = false
+		_vitrinas_jefe.append({"numero": numero, "raiz": vitrina, "cristal": cristal, "pickup": pickup, "abierta": false})
 		if registry:
-			registry.registrar(fragmento, self, "recoger", "Recuperar fragmento del amuleto", 3.0, Vector3(0, 0.25, 0), {"item": "fragmento", "mensaje": "Recuperaste una de las piezas dispersas. Revisa el objetivo para ver cuántas faltan."}, fragmento)
+			registry.registrar(vitrina, self, "vitrina_jefe", "Abrir vitrina %02d" % numero, 3.0, Vector3(0, 1.45, 0), {"numero": numero}, vitrina)
+
+
+func _texto_secuencia_vitrinas() -> String:
+	var partes: Array[String] = []
+	for numero in _secuencia_vitrinas:
+		partes.append(str(numero))
+	return "-".join(partes)
+
+
+func _actualizar_candado_secuencia(abierto: bool) -> void:
+	if not is_instance_valid(_candado_secuencia) or not is_instance_valid(_candado_material):
+		return
+	if abierto:
+		_candado_material.albedo_color = Color(0.06, 0.72, 0.2)
+		_candado_material.emission = Color(0.02, 0.9, 0.12)
+	else:
+		_candado_material.albedo_color = Color(0.72, 0.035, 0.025)
+		_candado_material.emission = Color(0.8, 0.015, 0.005)
+	for i in _arco_candado.size():
+		if is_instance_valid(_arco_candado[i]):
+			_arco_candado[i].visible = not abierto or i == 0
+
+
+func _intentar_vitrina(numero: int) -> void:
+	if _progreso_vitrinas >= _secuencia_vitrinas.size():
+		estado.mensaje.emit("Las vitrinas ya están abiertas. Recoge las piezas del amuleto.")
+		return
+	var esperado := _secuencia_vitrinas[_progreso_vitrinas]
+	if numero != esperado:
+		estado.intentos_vitrina_fallidos += 1
+		for dato in _vitrinas_jefe:
+			if bool(dato["abierta"]):
+				(dato["cristal"] as MeshInstance3D).visible = true
+				dato["abierta"] = false
+		_progreso_vitrinas = 0
+		_actualizar_candado_secuencia(false)
+		estado.mensaje.emit("La vitrina %02d tenía un cierre magnético. Secuencia reiniciada: %s." % [numero, _texto_secuencia_vitrinas()])
+		return
+	_progreso_vitrinas += 1
+	for dato in _vitrinas_jefe:
+		if int(dato["numero"]) == numero:
+			(dato["cristal"] as MeshInstance3D).visible = false
+			dato["abierta"] = true
+	if _progreso_vitrinas == _secuencia_vitrinas.size():
+		_actualizar_candado_secuencia(true)
+		for dato in _vitrinas_jefe:
+			var pickup: Dictionary = dato["pickup"]
+			pickup["activo"] = true
+		estado.mensaje.emit("Vitrina %02d abierta (%d/4)." % [numero, _progreso_vitrinas])
+	else:
+		estado.mensaje.emit("Vitrina %02d abierta (%d/4). Siguiente: %02d." % [numero, _progreso_vitrinas, _secuencia_vitrinas[_progreso_vitrinas]])
 
 
 func _cerrar_salida_boss() -> void:
@@ -1150,7 +1273,7 @@ func _papel(pos: Vector3, rot_y: float) -> MeshInstance3D:
 
 func _nota_papel(nodo: Node3D, prompt: String, titulo: String, cuerpo: String) -> void:
 	var nota_d: Dictionary = {"titulo": titulo, "texto": cuerpo, "estilo": "papel", "firma": ""}
-	registry.registrar(nodo, self, "nota", prompt, 3.2, Vector3.ZERO, {"nota": nota_d}, nodo)
+	registry.registrar(nodo, self, "nota", prompt, 3.2, Vector3.ZERO, {"nota": nota_d, "consumible": true}, nodo)
 
 
 func interactuar(it: Dictionary) -> void:
@@ -1162,6 +1285,8 @@ func interactuar(it: Dictionary) -> void:
 			estado.mensaje.emit(String(it["mensaje"]))
 		"altar":
 			_usar_altar()
+		"vitrina_jefe":
+			_intentar_vitrina(int(it.get("numero", 0)))
 		"recoger":
 			var raiz := it["resaltar"] as Node
 			registry.quitar(it)

@@ -33,10 +33,10 @@ loop = true
 [node name="MenuOpciones" type="VBoxContainer" parent="." unique_id=485546401]
 layout_mode = 0
 offset_left = 108.0
-offset_top = 370.0
+offset_top = 348.0
 offset_right = 500.0
 offset_bottom = 640.0
-theme_override_constants/separation = 16
+theme_override_constants/separation = 10
 
 [node name="JugarButton" type="Button" parent="MenuOpciones" unique_id=726796970]
 custom_minimum_size = Vector2(300, 36)
@@ -211,10 +211,10 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -220.0
-offset_top = -120.0
-offset_right = 220.0
-offset_bottom = 120.0
+offset_left = -450.0
+offset_top = -290.0
+offset_right = 450.0
+offset_bottom = 290.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/separation = 18
@@ -230,12 +230,14 @@ horizontal_alignment = 1
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.83, 0.78, 1)
 theme_override_constants/line_spacing = 8
-text = "WASD — Moverse        Shift — Correr
-Mouse — Mirar / cámara
-E o clic — Usar, recoger, leer        R — Señuelo (walkie)
-C — Cambiar entre primera y tercera persona
-F o clic derecho — Linterna        V — Subir / bajar espejo
-Esc — Pausa        F11 — Pantalla completa
+text = "TECLADO Y MOUSE: WASD mover · Shift correr · Mouse mirar
+E usar · F linterna · R señuelo · V espejo · C cambiar vista · Esc pausa
+
+MANDO: Stick izquierdo mover · Stick derecho mirar · L3 correr
+Botón inferior (A / Cruz) usar · izquierdo (X / Cuadrado) linterna
+Superior (Y / Triángulo) señuelo · derecho (B / Círculo) espejo
+R3 cambiar vista · Start pausa
+
 Las estatuas solo se mueven cuando NO las miras."
 horizontal_alignment = 1
 
@@ -261,10 +263,10 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -220.0
-offset_top = -120.0
-offset_right = 220.0
-offset_bottom = 120.0
+offset_left = -390.0
+offset_top = -300.0
+offset_right = 390.0
+offset_bottom = 300.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/separation = 18

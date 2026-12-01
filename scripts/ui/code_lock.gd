@@ -15,7 +15,9 @@ var _titulo: Label
 var _pista: Label
 var _digitos: Array[Label] = []
 var _estado: Label
+var _ayuda: Label
 var _panel: PanelContainer
+var _primer_digito: Button
 
 
 func _ready() -> void:
@@ -23,6 +25,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
 	_construir()
+	ControllerInput.input_device_changed.connect(_on_input_device_changed)
 
 
 func abrir(datos: Dictionary) -> void:
@@ -32,13 +35,16 @@ func abrir(datos: Dictionary) -> void:
 	_al_resolver = datos.get("al_resolver", Callable()) as Callable
 	_titulo.text = String(datos.get("titulo", "CANDADO"))
 	_pista.text = String(datos.get("pista", ""))
-	_estado.text = "Escribe la combinación y presiona Enter"
+	_estado.text = "Selecciona los números y confirma" if ControllerInput.using_gamepad else "Escribe la combinación y presiona Enter"
 	_estado.add_theme_color_override("font_color", Color(0.85, 0.83, 0.78))
 	_refrescar()
+	_actualizar_ayuda()
 	visible = true
 	abierto = true
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_actualizar_cursor()
 	get_tree().paused = true
+	if ControllerInput.using_gamepad:
+		_primer_digito.call_deferred("grab_focus")
 
 
 func cerrar() -> void:
@@ -51,7 +57,13 @@ func cerrar() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not abierto or not (event is InputEventKey):
+	if not abierto:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		cerrar()
+		return
+	if not event is InputEventKey:
 		return
 	var k := event as InputEventKey
 	if not k.pressed or k.echo:
@@ -72,6 +84,28 @@ func _unhandled_input(event: InputEvent) -> void:
 			d = k.keycode - KEY_KP_0
 		if d >= 0:
 			_escribir(str(d))
+
+
+func _on_input_device_changed(_using_gamepad: bool) -> void:
+	if abierto:
+		_actualizar_cursor()
+		_actualizar_ayuda()
+		_estado.text = "Selecciona los números y confirma" if ControllerInput.using_gamepad else "Escribe la combinación y presiona Enter"
+		if ControllerInput.using_gamepad:
+			_primer_digito.grab_focus()
+		elif get_viewport().gui_get_focus_owner() != null:
+			get_viewport().gui_release_focus()
+
+
+func _actualizar_cursor() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if ControllerInput.using_gamepad else Input.MOUSE_MODE_VISIBLE
+
+
+func _actualizar_ayuda() -> void:
+	if ControllerInput.using_gamepad:
+		_ayuda.text = "%s CONFIRMAR  ·  %s CERRAR  ·  CRUCETA / STICK IZQUIERDO ELEGIR" % [ControllerInput.active_button_label(JOY_BUTTON_A), ControllerInput.active_button_label(JOY_BUTTON_B)]
+	else:
+		_ayuda.text = "0–9 ESCRIBIR  ·  ENTER ABRIR  ·  ESC CERRAR"
 
 
 func _escribir(c: String) -> void:
@@ -173,18 +207,25 @@ func _construir() -> void:
 	_estado.add_theme_font_size_override("font_size", 16)
 	_estado.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	caja.add_child(_estado)
+	_ayuda = Label.new()
+	_ayuda.add_theme_font_size_override("font_size", 13)
+	_ayuda.add_theme_color_override("font_color", Color(0.65, 0.63, 0.58))
+	_ayuda.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	caja.add_child(_ayuda)
 
 	var grid := GridContainer.new()
 	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
-	for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]:
+	for indice in [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]:
 		var b := Button.new()
-		b.text = str(n)
+		b.text = str(indice)
 		b.custom_minimum_size = Vector2(62, 46)
-		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(_escribir.bind(str(n)))
+		b.focus_mode = Control.FOCUS_ALL
+		b.pressed.connect(_escribir.bind(str(indice)))
 		grid.add_child(b)
+		if _primer_digito == null:
+			_primer_digito = b
 	caja.add_child(grid)
 
 	var fila2 := HBoxContainer.new()
@@ -192,17 +233,17 @@ func _construir() -> void:
 	fila2.add_theme_constant_override("separation", 10)
 	var bb := Button.new()
 	bb.text = "Borrar"
-	bb.focus_mode = Control.FOCUS_NONE
+	bb.focus_mode = Control.FOCUS_ALL
 	bb.pressed.connect(_borrar)
 	fila2.add_child(bb)
 	var bo := Button.new()
 	bo.text = "Abrir"
-	bo.focus_mode = Control.FOCUS_NONE
+	bo.focus_mode = Control.FOCUS_ALL
 	bo.pressed.connect(_confirmar)
 	fila2.add_child(bo)
 	var bc := Button.new()
 	bc.text = "Cancelar"
-	bc.focus_mode = Control.FOCUS_NONE
+	bc.focus_mode = Control.FOCUS_ALL
 	bc.pressed.connect(cerrar)
 	fila2.add_child(bc)
 	caja.add_child(fila2)

@@ -11,6 +11,7 @@ signal nota(datos: Dictionary)           # {titulo, texto, estilo, firma}
 @warning_ignore("unused_signal") # Se emite desde room_base.gd y se conecta en museum.gd.
 signal pedir_codigo(datos: Dictionary)   # {titulo, correcto, longitud, pista, al_resolver}
 signal inventario_cambio(item: String)
+signal checkpoint_solicitado(id_checkpoint: String)
 signal sonido(nombre: String)
 @warning_ignore("unused_signal") # Se emite desde room_base.gd y museum_builder.gd.
 signal recargar_bateria(porcentaje: float)
@@ -23,6 +24,24 @@ const FRAGMENTOS_TOTALES := 4
 var items: Dictionary = {}
 var flags: Dictionary = {}
 var minutos := 0.0
+var secuencia_vitrinas := ""
+var estatuas_observadas: Dictionary = {}
+var notas_recogidas: Array[Dictionary] = []
+var intentos_vitrina_fallidos := 0
+var codigos_candado: Dictionary = {}
+var golpes_jefe := 0
+
+
+func codigo_aleatorio(id: String, digitos: int = 4) -> String:
+	var minimo := int(pow(10.0, maxf(0.0, float(digitos - 1))))
+	var maximo := int(pow(10.0, float(digitos))) - 1
+	if not codigos_candado.has(id):
+		codigos_candado[id] = str(randi_range(minimo, maximo))
+	return String(codigos_candado[id])
+
+
+func codigo_actual(id: String) -> String:
+	return String(codigos_candado.get(id, ""))
 
 
 func tiene(item: String) -> bool:
@@ -49,6 +68,24 @@ func flag(nombre: String) -> bool:
 
 func poner_flag(nombre: String, valor: bool = true) -> void:
 	flags[nombre] = valor
+
+
+func guardar_secuencia_vitrinas(secuencia: String) -> void:
+	secuencia_vitrinas = secuencia
+	poner_flag("secuencia_vitrinas_lista")
+
+
+func registrar_estatua(nombre: String, tipo: String) -> void:
+	estatuas_observadas[nombre] = tipo
+
+
+func guardar_nota(datos: Dictionary) -> bool:
+	var titulo := String(datos.get("titulo", "Documento"))
+	for nota_guardada in notas_recogidas:
+		if String(nota_guardada.get("titulo", "")) == titulo:
+			return false
+	notas_recogidas.append(datos.duplicate(true))
+	return true
 
 
 ## Recoger un objeto del mundo: lo mete al inventario y avisa.
@@ -107,7 +144,8 @@ func objetivo_actual() -> String:
 		obj = "Abre la Sala de Restauración con la tarjeta dorada."
 	elif flag("boss_anubis_activo"):
 		if cantidad("fragmento") < FRAGMENTOS_TOTALES:
-			obj = "Jefe final: recupera los fragmentos dispersos (%d/4). Esquiva las varillas de Anubis." % cantidad("fragmento")
+			var secuencia := secuencia_vitrinas if secuencia_vitrinas != "" else "Consulta el pedestal"
+			obj = "Jefe final · Secuencia del pedestal: %s · Fragmentos %d/4. Ábrelas en orden y esquiva a Anubis." % [secuencia, cantidad("fragmento")]
 		else:
 			obj = "Vuelve al pedestal con los cuatro fragmentos y cierra el sello."
 	elif flag("boss_anubis_derrotado"):

@@ -1,7 +1,7 @@
 extends Node3D
 
 ## Secuencia cinematográfica in-engine, construida con las salas reales del juego.
-## Se puede saltar con Esc, Enter, Espacio o el botón de la esquina.
+## Se puede saltar únicamente con Espacio, Enter o Esc.
 
 @onready var museo: Node3D = $Museum
 @onready var camara: Camera3D = $TrailerCamera
@@ -23,6 +23,7 @@ var _placa_texto: Label
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	ControllerInput.input_device_changed.connect(_on_input_device_changed)
 	# Fija la cámara antes de esperar frames para que no se vea el encuadre por defecto del museo.
 	camara.global_position = Vector3(12.2, 2.2, 23.0)
 	_mirar_a = Vector3(10.8, 2.1, 25.0)
@@ -32,8 +33,11 @@ func _ready() -> void:
 		Engine.remove_meta("trailer_from_menu")
 	_mostrar_saltar = not iniciado_desde_menu
 	var boton_saltar := $CinematicUI/ExitButton as Button
-	boton_saltar.pressed.connect(_omitir_trailer)
+	# El aviso es visual: el tráiler solo se omite con las teclas indicadas.
+	boton_saltar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boton_saltar.focus_mode = Control.FOCUS_NONE
 	boton_saltar.visible = _mostrar_saltar
+	_actualizar_aviso_saltar()
 	for etiqueta in [titulo, subtitulo]:
 		etiqueta.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.98))
 		etiqueta.add_theme_constant_override("shadow_offset_x", 2)
@@ -93,14 +97,25 @@ func _process(_delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _terminando:
 		return
-	var entrada := false
 	if event is InputEventKey:
 		var tecla := event as InputEventKey
-		entrada = tecla.pressed and not tecla.echo
-	elif event is InputEventMouseButton:
-		entrada = (event as InputEventMouseButton).pressed
-	if entrada:
+		if tecla.pressed and not tecla.echo and tecla.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]:
+			_omitir_trailer()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventJoypadButton and (event as InputEventJoypadButton).pressed and (event as InputEventJoypadButton).button_index == JOY_BUTTON_A:
 		_omitir_trailer()
+		get_viewport().set_input_as_handled()
+
+
+func _on_input_device_changed(_using_gamepad: bool) -> void:
+	_actualizar_aviso_saltar()
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+
+
+func _actualizar_aviso_saltar() -> void:
+	var aviso := get_node_or_null("CinematicUI/ExitButton") as Button
+	if aviso:
+		aviso.text = ControllerInput.prompt_to_skip()
 
 
 func _ocultar_aviso_saltar() -> void:
@@ -465,7 +480,7 @@ func _omitir_trailer() -> void:
 	musica.stop()
 	if is_instance_valid(_placa_overlay):
 		_placa_overlay.visible = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
 	var salida := create_tween()
 	salida.tween_property(fundido, "modulate:a", 1.0, 0.6)
 	await salida.finished

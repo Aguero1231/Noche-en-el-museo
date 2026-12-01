@@ -6,6 +6,8 @@ var _titulo: Label
 var _causa: Label
 var _caja: VBoxContainer
 var _fondo: ColorRect
+var _ayuda: Label
+var _boton_reintentar: Button
 
 
 func _ready() -> void:
@@ -13,6 +15,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
 	_construir()
+	ControllerInput.input_device_changed.connect(_on_input_device_changed)
 
 
 func mostrar(causa: String) -> void:
@@ -31,11 +34,18 @@ func mostrar_victoria() -> void:
 
 func _mostrar_mensaje(causa: String) -> void:
 	_causa.text = causa
+	if is_instance_valid(_boton_reintentar):
+		if _titulo.text == "TE ATRAPARON":
+			_boton_reintentar.text = "REINTENTAR DESDE CHECKPOINT" if Engine.has_meta("checkpoint_data") else "REINTENTAR DESDE EL INICIO"
+		else:
+			_boton_reintentar.text = "JUGAR DE NUEVO"
 	visible = true
 	_fondo.color.a = 0.0
 	_caja.modulate.a = 0.0
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_actualizar_cursor()
+	_actualizar_ayuda()
 	get_tree().paused = true
+	_caja.get_child(3).call_deferred("grab_focus")
 	var tw := create_tween()
 	tw.tween_property(_fondo, "color:a", 0.88, 0.8)
 	tw.tween_property(_caja, "modulate:a", 1.0, 0.6)
@@ -43,12 +53,37 @@ func _mostrar_mensaje(causa: String) -> void:
 
 func _reintentar() -> void:
 	get_tree().paused = false
+	if _titulo.text == "TE ATRAPARON" and Engine.has_meta("checkpoint_data"):
+		Engine.set_meta("retry_checkpoint", true)
+	else:
+		for meta in ["checkpoint_data", "retry_checkpoint"]:
+			if Engine.has_meta(meta):
+				Engine.remove_meta(meta)
 	get_tree().reload_current_scene()
 
 
 func _al_menu() -> void:
 	get_tree().paused = false
+	for meta in ["checkpoint_data", "retry_checkpoint", "game_difficulty"]:
+		if Engine.has_meta(meta):
+			Engine.remove_meta(meta)
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+
+
+func _on_input_device_changed(_using_gamepad: bool) -> void:
+	if visible:
+		_actualizar_cursor()
+		_actualizar_ayuda()
+
+
+func _actualizar_cursor() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if ControllerInput.using_gamepad else Input.MOUSE_MODE_VISIBLE
+
+
+func _actualizar_ayuda() -> void:
+	if not is_instance_valid(_ayuda):
+		return
+	_ayuda.text = "CRUCETA / STICK IZQ. ELEGIR  ·  %s CONFIRMAR  ·  %s MENÚ" % [ControllerInput.active_button_label(JOY_BUTTON_A), ControllerInput.active_button_label(JOY_BUTTON_B)] if ControllerInput.using_gamepad else "ENTER CONFIRMAR  ·  ESC MENÚ"
 
 
 func _construir() -> void:
@@ -85,13 +120,18 @@ func _construir() -> void:
 	lema.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_caja.add_child(lema)
 
-	var b1 := Button.new()
-	b1.text = "REINTENTAR"
-	b1.custom_minimum_size = Vector2(300, 52)
-	b1.pressed.connect(_reintentar)
-	_caja.add_child(b1)
+	_boton_reintentar = Button.new()
+	_boton_reintentar.text = "REINTENTAR"
+	_boton_reintentar.custom_minimum_size = Vector2(360, 52)
+	_boton_reintentar.pressed.connect(_reintentar)
+	_caja.add_child(_boton_reintentar)
 	var b2 := Button.new()
 	b2.text = "MENÚ PRINCIPAL"
 	b2.custom_minimum_size = Vector2(300, 52)
 	b2.pressed.connect(_al_menu)
 	_caja.add_child(b2)
+	_ayuda = Label.new()
+	_ayuda.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ayuda.add_theme_font_size_override("font_size", 13)
+	_ayuda.add_theme_color_override("font_color", Color(0.58, 0.55, 0.50))
+	_caja.add_child(_ayuda)

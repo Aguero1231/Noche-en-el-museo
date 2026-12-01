@@ -12,6 +12,7 @@ var _panel: PanelContainer
 var _titulo: Label
 var _cuerpo: RichTextLabel
 var _pie: Label
+var _scroll: ScrollContainer
 var _firma: Label
 var _foto: Control
 var _estilo_papel: StyleBoxFlat
@@ -22,6 +23,10 @@ var _negrita_papel: SystemFont
 var _cursiva_papel: SystemFont
 var _negrita_terminal: SystemFont
 var _cursiva_terminal: SystemFont
+var _archivo_selector: OptionButton
+var _archivo_notas: Array[Dictionary] = []
+var _modo_archivo := false
+var _indice_archivo := 0
 
 
 func _ready() -> void:
@@ -29,15 +34,49 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
 	_construir()
+	ControllerInput.input_device_changed.connect(_on_input_device_changed)
 
 
 func abrir(datos: Dictionary) -> void:
+	_modo_archivo = false
+	_archivo_selector.visible = false
+	_cargar_nota(datos)
+	_mostrar()
+
+
+func abrir_archivo(notas: Array[Dictionary]) -> void:
+	_modo_archivo = true
+	_archivo_notas = notas.duplicate(true)
+	_indice_archivo = 0
+	_archivo_selector.clear()
+	if _archivo_notas.is_empty():
+		_archivo_selector.add_item("Sin documentos guardados")
+		_archivo_selector.disabled = true
+		_cargar_nota({"titulo": "ARCHIVO DEL TURNO", "texto": "Aún no has recogido ni leído ninguna nota. Interactúa con cartas, diarios y documentos del museo para guardarlos aquí.", "estilo": "papel", "firma": ""})
+	else:
+		_archivo_selector.disabled = false
+		for nota_guardada in _archivo_notas:
+			var clave := _es_nota_clave(nota_guardada)
+			var prefijo := "✦ CLAVE · " if clave else ""
+			_archivo_selector.add_item(prefijo + String(nota_guardada.get("titulo", "Documento")))
+		_cargar_nota(_archivo_notas[0])
+	_archivo_selector.visible = true
+	_archivo_selector.select(0)
+	_mostrar()
+
+
+func _cargar_nota(datos: Dictionary) -> void:
 	var estilo := String(datos.get("estilo", "papel"))
 	var terminal := estilo == "terminal"
+	var clave := _es_nota_clave(datos)
 	_panel.add_theme_stylebox_override("panel", _estilo_terminal if terminal else _estilo_papel)
-	var tinta := Color(0.35, 1.0, 0.5) if terminal else Color(0.16, 0.09, 0.04)
+	var tinta := Color(0.16, 0.09, 0.04)
+	if terminal:
+		tinta = Color(0.35, 1.0, 0.5)
+	elif clave:
+		tinta = Color(0.54, 0.30, 0.07)
 	var fuente := _fuente_terminal if terminal else _fuente_papel
-	_titulo.text = String(datos.get("titulo", ""))
+	_titulo.text = ("✦ DOCUMENTO CLAVE · " if clave else "") + String(datos.get("titulo", ""))
 	_titulo.add_theme_color_override("font_color", tinta)
 	_titulo.add_theme_font_override("font", fuente)
 	_cuerpo.clear()
@@ -54,10 +93,40 @@ func abrir(datos: Dictionary) -> void:
 	_firma.visible = _firma.text != ""
 	_foto.visible = estilo == "credencial"
 	_pie.add_theme_color_override("font_color", tinta * Color(1, 1, 1, 0.6))
+	_scroll.scroll_vertical = 0
+
+
+func _mostrar() -> void:
+	_actualizar_ayuda()
 	visible = true
 	abierto = true
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_actualizar_cursor()
 	get_tree().paused = true
+
+
+func _on_archivo_item_selected(indice: int) -> void:
+	if indice >= 0 and indice < _archivo_notas.size():
+		_indice_archivo = indice
+		_cargar_nota(_archivo_notas[indice])
+
+
+func _cambiar_nota_archivo(direccion: int) -> void:
+	if not _modo_archivo or _archivo_notas.size() < 2:
+		return
+	_indice_archivo = posmod(_indice_archivo + direccion, _archivo_notas.size())
+	_archivo_selector.select(_indice_archivo)
+	_cargar_nota(_archivo_notas[_indice_archivo])
+
+
+func _es_nota_clave(datos: Dictionary) -> bool:
+	if bool(datos.get("importante", false)):
+		return true
+	var titulo := String(datos.get("titulo", "")).to_lower()
+	var texto := String(datos.get("texto", "")).to_lower()
+	for pista in ["carta de roberto", "escudo del fundador", "última nota", "ultima nota", "notas de la dra. torres", "plano de evacuación", "plano de evacuacion", "registro de la cripta", "microscopio", "secuencia"]:
+		if titulo.contains(pista) or texto.contains(pista):
+			return true
+	return texto.contains("código de la") or texto.contains("codigo de la") or texto.contains("combinación de") or texto.contains("combinacion de")
 
 
 func cerrar() -> void:
@@ -73,11 +142,22 @@ func cerrar() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not abierto:
 		return
+	if ControllerInput.using_gamepad and _modo_archivo:
+		if event.is_action_pressed("ui_right"):
+			_cambiar_nota_archivo(1)
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("ui_left"):
+			_cambiar_nota_archivo(-1)
+			get_viewport().set_input_as_handled()
+			return
 	var cerrar_ya := false
 	if event is InputEventKey:
 		var k := event as InputEventKey
 		if k.pressed and not k.echo and (k.keycode == KEY_E or k.keycode == KEY_ESCAPE or k.keycode == KEY_ENTER or k.keycode == KEY_SPACE):
 			cerrar_ya = true
+	elif event.is_action_pressed("ui_cancel"):
+		cerrar_ya = true
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
@@ -85,6 +165,36 @@ func _unhandled_input(event: InputEvent) -> void:
 	if cerrar_ya:
 		get_viewport().set_input_as_handled()
 		cerrar()
+
+
+func _process(delta: float) -> void:
+	if not abierto or not ControllerInput.using_gamepad:
+		return
+	var eje_y := Input.get_axis("look_up", "look_down")
+	if absf(eje_y) < 0.12:
+		eje_y = Input.get_axis("ui_up", "ui_down")
+	if absf(eje_y) > 0.12:
+		_scroll.scroll_vertical = maxi(0, _scroll.scroll_vertical + roundi(eje_y * 560.0 * delta))
+
+
+func _on_input_device_changed(_using_gamepad: bool) -> void:
+	if abierto:
+		_actualizar_cursor()
+		_actualizar_ayuda()
+
+
+func _actualizar_cursor() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if ControllerInput.using_gamepad else Input.MOUSE_MODE_VISIBLE
+
+
+func _actualizar_ayuda() -> void:
+	if ControllerInput.using_gamepad:
+		if _modo_archivo:
+			_pie.text = "%s CERRAR  ·  CRUCETA IZQ./DER. CAMBIAR NOTA  ·  STICK DER. DESPLAZAR" % ControllerInput.active_button_label(JOY_BUTTON_B)
+		else:
+			_pie.text = "%s CERRAR  ·  STICK DERECHO / CRUCETA DESPLAZAR" % ControllerInput.active_button_label(JOY_BUTTON_B)
+	else:
+		_pie.text = "ESC / ENTER / ESPACIO CERRAR  ·  RUEDA DESPLAZAR" if _modo_archivo else "E / ESC / ENTER / ESPACIO CERRAR  ·  RUEDA DESPLAZAR"
 
 
 func _variante(base: SystemFont, negrita: bool, cursiva: bool) -> SystemFont:
@@ -149,6 +259,12 @@ func _construir() -> void:
 	linea.color = Color(0, 0, 0, 0.35)
 	linea.custom_minimum_size = Vector2(0, 2)
 	caja.add_child(linea)
+	_archivo_selector = OptionButton.new()
+	_archivo_selector.custom_minimum_size = Vector2(640, 38)
+	_archivo_selector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_archivo_selector.visible = false
+	_archivo_selector.item_selected.connect(_on_archivo_item_selected)
+	caja.add_child(_archivo_selector)
 
 	# Foto de credencial (retrato simple con formas)
 	_foto = Control.new()
@@ -184,10 +300,16 @@ func _construir() -> void:
 	_cuerpo.bbcode_enabled = true
 	_cuerpo.fit_content = true
 	_cuerpo.scroll_active = false
-	_cuerpo.custom_minimum_size = Vector2(640, 0)
+	_cuerpo.custom_minimum_size = Vector2(640, 420)
 	_cuerpo.add_theme_font_size_override("normal_font_size", 19)
 	_cuerpo.add_theme_font_size_override("bold_font_size", 19)
-	caja.add_child(_cuerpo)
+	_scroll = ScrollContainer.new()
+	_scroll.custom_minimum_size = Vector2(640, 420)
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_scroll.add_child(_cuerpo)
+	caja.add_child(_scroll)
 
 	_firma = Label.new()
 	_firma.add_theme_font_size_override("font_size", 20)
@@ -195,7 +317,6 @@ func _construir() -> void:
 	caja.add_child(_firma)
 
 	_pie = Label.new()
-	_pie.text = "[E / Esc]  Cerrar"
 	_pie.add_theme_font_size_override("font_size", 14)
 	_pie.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	caja.add_child(_pie)
