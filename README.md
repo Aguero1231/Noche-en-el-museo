@@ -68,3 +68,10 @@ Dentro del editor con "Embed Game" la pantalla completa no funciona (limitación
 
 ## Pendiente
 Uso extendido del walkie, modelos y audio reales, personajes y balance final.
+
+## Integración y despliegue continuo
+El flujo de GitHub Actions está en `.github/workflows/release.yml`. En solicitudes de cambio y pushes a `main`, instala Godot 4.7.2, importa el proyecto en modo headless, ejecuta las comprobaciones de estructura y exporta un ZIP de Windows x64 como artefacto temporal de 14 días. No publica una versión desde cada push.
+
+Para publicar una versión descargable, crea y sube una etiqueta semántica después de integrar los cambios, por ejemplo `v0.1.1`. El mismo flujo vuelve a validar/exportar ese commit y, si pasa, publica el ZIP y un checksum SHA-256 en GitHub Releases usando el `GITHUB_TOKEN` integrado. El job se asocia al entorno `production`; GitHub puede mostrar el despliegue en la página del repositorio. Para exigir aprobación, restringir etiquetas o proteger ramas, configura esas reglas en **Settings → Environments / Rules** de GitHub.
+
+Los scripts reutilizables de preparación, prueba, exportación y publicación están en `scripts/ci/`. Los objetivos de servicio y las métricas propuestas para este proyecto se documentan en `docs/Tercera_Fase_CI_CD_Turno_de_Noche.docx`.

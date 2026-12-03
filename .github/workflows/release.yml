@@ -1,0 +1,79 @@
+name: Validar, exportar y publicar
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-build:
+    name: Validar proyecto y exportar Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@v4
+
+      - name: Preparar Godot y plantillas de exportación
+        shell: pwsh
+        run: ./scripts/ci/Install-Godot.ps1 -GodotVersion 4.7.2
+
+      - name: Importar recursos y validar scripts
+        shell: pwsh
+        run: ./scripts/ci/Test-Release.ps1
+
+      - name: Exportar ejecutable Windows
+        shell: pwsh
+        run: ./scripts/ci/Build-Windows.ps1
+
+      - name: Empaquetar distribución
+        shell: pwsh
+        run: |
+          $releaseDir = Join-Path $PWD "build/release"
+          New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+          Compress-Archive -LiteralPath "build/windows/TurnoDeNoche.exe" -DestinationPath (Join-Path $releaseDir "TurnoDeNoche-Windows-x64.zip") -CompressionLevel Optimal -Force
+
+      - name: Guardar artefacto de compilación
+        uses: actions/upload-artifact@v4
+        with:
+          name: TurnoDeNoche-Windows-x64-${{ github.sha }}
+          path: build/release/TurnoDeNoche-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publicar versión en GitHub Releases
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: validate-and-build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    environment:
+      name: production
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+    steps:
+      - name: Obtener scripts de publicación
+        uses: actions/checkout@v4
+
+      - name: Descargar artefacto aprobado
+        uses: actions/download-artifact@v4
+        with:
+          name: TurnoDeNoche-Windows-x64-${{ github.sha }}
+          path: build/release
+
+      - name: Publicar ZIP y checksum
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/ci/Publish-Release.ps1 -Tag "${{ github.ref_name }}"
